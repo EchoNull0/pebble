@@ -1,7 +1,9 @@
-/* "pebble run": instantiate one module without imports and call an export. */
+/* "pebble run": instantiate one module without imports and call an export.
+ * "pebble wasi": run a program against the WASI functions of wasi.c. */
 #include "exec.h"
 #include "file.h"
 #include "run.h"
+#include "wasi.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -118,6 +120,66 @@ int pb_run(const char *path, const char *name, int nargs, char **args) {
             fprintf(stderr, "cannot instantiate %s: %s\n", path, message);
         if (made == PB_TRAP) status = 1;
     }
+    pb_store_free(s);
+    pb_module_free(&m);
+    free(bytes);
+    return status;
+}
+
+typedef struct {
+    pb_wasi *wasi;
+    pb_bytes missing_module, missing_name; /* the first import not provided */
+} linker;
+
+static int resolve_wasi(void *context, pb_bytes module, pb_bytes name, pb_extern *out) {
+    linker *l = context;
+    if (pb_wasi_resolve(l->wasi, module, name, out) == 0) return 0;
+    l->missing_module = module;
+    l->missing_name = name;
+    return -1;
+}
+
+int pb_run_wasi(const char *path, int argc, const char *const *argv, int envc,
+                const char *const *env) {
+    size_t size;
+    uint8_t *bytes = read_file(path, &size);
+    if (!bytes) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return 2;
+    }
+    pb_module m;
+    pb_error e;
+    if (pb_decode(bytes, size, &m, &e) != 0) {
+        fprintf(stderr, "cannot decode %s: %s\n", path, e.message);
+        free(bytes);
+        return 2;
+    }
+    int status = 2;
+    pb_store *s = pb_store_new(NULL);
+    pb_wasi_config config = {argc, argv, envc, env, {0, 1, 2}};
+    linker l = {s ? pb_wasi_new(s, &config) : NULL, {0}, {0}};
+    if (!l.wasi) {
+        fprintf(stderr, "out of memory\n");
+    } else {
+        pb_instance *in;
+        const char *message;
+        uint32_t code = 0;
+        pb_status result = pb_instantiate(s, &m, resolve_wasi, &l, &in, &message);
+        if (result == PB_OK) result = pb_wasi_start(l.wasi, in, &code, &message);
+        if (result == PB_OK) {
+            status = code > 255 ? 255 : (int)code;
+        } else if (result == PB_TRAP) {
+            fprintf(stderr, "trap: %s\n", message);
+            status = 134;
+        } else if (l.missing_name.ptr) {
+            fprintf(stderr, "cannot instantiate %s: %s %.*s.%.*s\n", path, message,
+                    (int)l.missing_module.len, (const char *)l.missing_module.ptr,
+                    (int)l.missing_name.len, (const char *)l.missing_name.ptr);
+        } else {
+            fprintf(stderr, "cannot run %s: %s\n", path, message);
+        }
+    }
+    pb_wasi_free(l.wasi);
     pb_store_free(s);
     pb_module_free(&m);
     free(bytes);

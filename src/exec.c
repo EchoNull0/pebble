@@ -202,6 +202,11 @@ pb_global_cell *pb_global_new(pb_store *s, pb_globaltype type, uint64_t value) {
     return g;
 }
 
+uint8_t *pb_memory_data(const pb_memory *mem, uint64_t *size) {
+    *size = (uint64_t)mem->pages * PAGE_SIZE;
+    return mem->data;
+}
+
 const pb_functype *pb_func_type(const pb_func *f) { return f->type; }
 uint64_t pb_global_value(const pb_global_cell *g) { return g->value; }
 pb_globaltype pb_global_type(const pb_global_cell *g) { return g->type; }

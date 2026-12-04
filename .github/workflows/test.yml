@@ -34,6 +34,9 @@ jobs:
       - run: >-
           python3 tools/c-differential.py build/pebble-san build/cache/wasi-sdk-34
           node build/c-differential
+      - run: >-
+          python3 tools/wasi-test.py build/pebble-san build/cache/wasi-sdk-34
+          node build/wasi-test
       - run: make leaks
       - run: make oom
       - run: make fuzz ITERATIONS=100000

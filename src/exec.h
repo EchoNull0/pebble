@@ -69,6 +69,9 @@ pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
 /* Returns 0 when the instance exports the name. */
 int pb_find_export(const pb_instance *in, pb_bytes name, pb_extern *out);
 
+/* The bytes of a memory and their number. Growing the memory moves them. */
+uint8_t *pb_memory_data(const pb_memory *mem, uint64_t *size);
+
 const pb_functype *pb_func_type(const pb_func *f);
 uint64_t pb_global_value(const pb_global_cell *g);
 pb_globaltype pb_global_type(const pb_global_cell *g);

@@ -2,7 +2,8 @@
 
 A small WebAssembly interpreter written from scratch in C. It decodes, validates
 and executes binary modules: WebAssembly 1.0, plus what clang now emits from C by
-default. It needs GCC or Clang.
+default, and enough of WASI to run C programs that use the standard streams. It
+needs GCC or Clang and a POSIX system.
 
 Correctness is judged by the official spec tests (`WebAssembly/spec`, branches
 `w3c-1.0` and, for the later additions, `wg-2.0`).
@@ -17,7 +18,26 @@ Correctness is judged by the official spec tests (`WebAssembly/spec`, branches
 
     make
     build/pebble run fib.wasm run 30          # call an export of a module with no imports
+    build/pebble wasi hello.wasm one two      # run a WASI program
     build/pebble check FILE.wasm              # decode and validate
+
+## WASI
+
+A program compiled with `clang --target=wasm32-wasip1` gets arguments, the
+environment (only what `--env NAME=VALUE` passes), standard input, output and
+error, the realtime and monotonic clocks, random bytes and an exit code. There is
+no file system: opening a file fails, and the standard streams cannot be seeked.
+Sockets, `sleep` and `poll` are not provided; a module that imports them is
+refused with the name of the import. Pebble exits with the program's code (255
+for larger ones), 134 after a trap and 2 when it cannot run the file.
+
+    python3 tools/wasi-test.py build/pebble-san build/cache/wasi-sdk-34 node /tmp/wt
+
+compiles the programs in `tests/wasi` at five optimization levels and compares
+standard output, standard error and exit codes with Node's WASI. One program
+probes the host functions with bad pointers and descriptors against a recorded
+output, and one calls them 200000 times with random arguments under the
+sanitizers.
 
 ## Beyond 1.0
 
@@ -35,9 +55,8 @@ every segment is bounds checked before any is written.
     sh tools/fetch-wasi-sdk.sh build/cache
     python3 tools/c-differential.py build/pebble build/cache/wasi-sdk-34 node /tmp/cd
 
-compiles the programs in `tests/c` at five optimization levels and compares the
-results with V8. They import nothing; programs that use standard input and output
-need WASI, which Pebble does not have yet.
+compiles the programs in `tests/c`, which import nothing, at five optimization
+levels and compares the results with V8.
 
 ## How it runs code
 

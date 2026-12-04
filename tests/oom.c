@@ -3,6 +3,7 @@
  * turn. Every run must report exhaustion rather than blame the module, and must
  * free everything.
  * usage: oom FILE... */
+#include "../src/wasi.h"
 #include "../src/exec.h"
 #include "../src/file.h"
 #include "../src/module.h"
@@ -157,12 +158,31 @@ static int grow_failure(void) {
     return 0;
 }
 
+/* Setting up WASI either succeeds or returns NULL, and leaks nothing. */
+static int wasi_failure(void) {
+    pb_wasi_config config = {0, NULL, 0, NULL, {0, 1, 2}};
+    long held = pb_test_live();
+    for (long n = 1;; n++) {
+        pb_store *s = pb_store_new(NULL);
+        EXPECT(s);
+        pb_test_fail_at(n);
+        pb_wasi *w = pb_wasi_new(s, &config);
+        int fired = pb_test_failed();
+        pb_test_fail_at(0);
+        EXPECT((w == NULL) == fired);
+        pb_wasi_free(w);
+        pb_store_free(s);
+        EXPECT(pb_test_live() == held);
+        if (!fired) return 0;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s FILE...\n", argv[0]);
         return 2;
     }
-    if (grow_failure()) return 1;
+    if (grow_failure() || wasi_failure()) return 1;
     long injected = 0, sampled = 0, failures = 0;
     long seen[6] = {0};
     for (int i = 1; i < argc; i++) {

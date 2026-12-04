@@ -1,0 +1,36 @@
+direct
+write -> 0, 7 bytes
+raw_write(1, AT(bad), 2, AT(&out)) -> 21
+raw_write(1, AT(&wrap), 1, AT(&out)) -> 21
+raw_write(1, end - 4, 1, AT(&out)) -> 21
+raw_write(1, AT(list), 0x20000000u, AT(&out)) -> 21
+raw_write(1, AT(list), 2, end - 3) -> 21
+raw_write(0, AT(list), 1, AT(&out)) -> 8
+raw_write(3, AT(list), 1, AT(&out)) -> 8
+raw_write(-1, AT(list), 1, AT(&out)) -> 8
+out still 99
+raw_write(1, AT(&empty), 1, AT(&out)) -> 0
+raw_read(0, AT(&into), 1, end) -> 21
+raw_read(1, AT(&into), 1, AT(&out)) -> 8
+read -> 0, 4 bytes [abcd]
+read -> 0, 2 bytes [efcd]
+raw_args_sizes(end - 3, AT(&other)) -> 21
+raw_args_sizes(AT(&out), end) -> 21
+raw_args(end - 2, AT(input)) -> 21
+raw_args(AT(&out), end - 1) -> 21
+raw_environ(end, end) -> 0
+raw_time(0, 0, end - 7) -> 21
+raw_time(9, 0, AT(&when)) -> 28
+raw_random(end - 1, 2) -> 21
+raw_random(end, 0) -> 0
+raw_random(16, 0xffffffffu) -> 21
+raw_fdstat(1, end - 23) -> 21
+raw_fdstat(7, AT(input)) -> 8
+raw_seek(1, 0, 1, AT(&when)) -> 70
+raw_seek(5, 0, 1, AT(&when)) -> 8
+raw_prestat(3, AT(&when)) -> 8
+raw_write(1, AT(many), 65537, AT(&out)) -> 28
+raw_close(0) -> 0
+raw_close(0) -> 8
+raw_read(0, AT(&into), 1, AT(&out)) -> 8
+raw_close(3) -> 8

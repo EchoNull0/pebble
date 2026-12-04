@@ -8,8 +8,8 @@ TESTSUITE2 ?= $(TESTSUITE)/../testsuite2-json
 ITERATIONS ?= 200000
 SEED ?= 1
 
-LIB = src/decode.c src/validate.c src/compile.c src/exec.c
-HDR = src/module.h src/validate.h src/compile.h src/exec.h src/file.h
+LIB = src/decode.c src/validate.c src/compile.c src/exec.c src/wasi.c
+HDR = src/module.h src/validate.h src/compile.h src/exec.h src/wasi.h src/file.h
 CLI = src/main.c src/run.c src/script.c
 LDLIBS = -lm
 
@@ -27,7 +27,8 @@ $(BUILD)/mutate: tests/mutate.c $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/mutate.c $(LIB) $(LDLIBS)
 
-HOOKS = -include tests/alloc-hooks.h tests/alloc-hooks.c
+# The forced include comes before wasi.c can ask for POSIX itself.
+HOOKS = -D_POSIX_C_SOURCE=200809L -include tests/alloc-hooks.h tests/alloc-hooks.c
 HOOKDEP = tests/alloc-hooks.h tests/alloc-hooks.c
 
 $(BUILD)/pebble-alloc: $(CLI) src/run.h src/script.h $(LIB) $(HDR) $(HOOKDEP)

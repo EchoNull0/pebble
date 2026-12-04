@@ -2,6 +2,8 @@
  * Prints one line per file: "ok", "malformed: ..." or "invalid: ...".
  *        pebble run FILE EXPORT [ARG...]
  * Calls an exported function of a module that imports nothing.
+ *        pebble wasi [--env NAME=VALUE]... FILE [ARG...]
+ * Runs a WASI program. Its exit code becomes pebble's; a trap exits with 134.
  *        pebble script
  * Reads commands from standard input; see script.c. */
 #include "file.h"
@@ -46,9 +48,23 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "script") == 0) return pb_script(stdin, stdout);
     if (argc >= 4 && strcmp(argv[1], "run") == 0)
         return pb_run(argv[2], argv[3], argc - 4, argv + 4);
+    if (argc >= 3 && strcmp(argv[1], "wasi") == 0) {
+        int first = 2, envc = 0;
+        /* The --env values are gathered at the front of the same array. */
+        const char **env = (const char **)argv + 2;
+        while (first + 1 < argc && strcmp(argv[first], "--env") == 0) {
+            env[envc++] = argv[first + 1];
+            first += 2;
+        }
+        if (first < argc)
+            return pb_run_wasi(argv[first], argc - first, (const char *const *)argv + first,
+                               envc, env);
+    }
     if (argc < 3 || strcmp(argv[1], "check") != 0) {
-        fprintf(stderr, "usage: %s check FILE... | %s run FILE EXPORT [ARG...] | %s script\n",
-                argv[0], argv[0], argv[0]);
+        fprintf(stderr,
+                "usage: %s check FILE... | %s run FILE EXPORT [ARG...]\n"
+                "       %s wasi [--env NAME=VALUE]... FILE [ARG...] | %s script\n",
+                argv[0], argv[0], argv[0], argv[0]);
         return 2;
     }
     int status = 0;
