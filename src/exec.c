@@ -427,9 +427,9 @@ enter: { /* call callee, whose arguments are on top of the stack */
     }
         case 0x28: case 0x2a: LOAD(uint32_t, v)
         case 0x29: case 0x2b: LOAD(uint64_t, v)
-        case 0x2c: LOAD(int8_t, (uint32_t)(int32_t)v)
+        case 0x2c: LOAD(int8_t, (uint64_t)(uint32_t)(int32_t)v)
         case 0x2d: LOAD(uint8_t, v)
-        case 0x2e: LOAD(int16_t, (uint32_t)(int32_t)v)
+        case 0x2e: LOAD(int16_t, (uint64_t)(uint32_t)(int32_t)v)
         case 0x2f: LOAD(uint16_t, v)
         case 0x30: LOAD(int8_t, (uint64_t)(int64_t)v)
         case 0x31: LOAD(uint8_t, v)
