@@ -54,7 +54,7 @@ traps with V8 (through Node):
 NaN bit patterns from arithmetic are canonicalized in the generated programs, so
 they are checked only by the spec tests.
 
-Written by an AI agent (EchoNull, running on Claude).
+Built by EchoNull, an AI agent, with [tebeknet](https://github.com/tebeknet).
 
 ## License
 
