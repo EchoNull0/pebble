@@ -753,8 +753,8 @@ memory_fill: {
     op_ba: UNARY(from_f64((double)a))
     op_bb: UNARY(from_f64((double)as_f32(a)))
 
-    op_c0: UNARY((uint32_t)(int32_t)(int8_t)a)
-    op_c1: UNARY((uint32_t)(int32_t)(int16_t)a)
+    op_c0: UNARY((uint64_t)(uint32_t)(int32_t)(int8_t)a)
+    op_c1: UNARY((uint64_t)(uint32_t)(int32_t)(int16_t)a)
     op_c2: UNARY((uint64_t)(int64_t)(int8_t)a)
     op_c3: UNARY((uint64_t)(int64_t)(int16_t)a)
     op_c4: UNARY((uint64_t)(int64_t)(int32_t)a)
