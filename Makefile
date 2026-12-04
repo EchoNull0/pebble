@@ -7,18 +7,18 @@ TESTSUITE ?= $(BUILD)/cache/testsuite-json
 ITERATIONS ?= 200000
 SEED ?= 1
 
-LIB = src/decode.c src/validate.c src/exec.c
-HDR = src/module.h src/validate.h src/exec.h src/file.h
-CLI = src/main.c src/script.c
+LIB = src/decode.c src/validate.c src/compile.c src/exec.c
+HDR = src/module.h src/validate.h src/compile.h src/exec.h src/file.h
+CLI = src/main.c src/run.c src/script.c
 LDLIBS = -lm
 
 all: $(BUILD)/pebble
 
-$(BUILD)/pebble: $(CLI) src/script.h $(LIB) $(HDR)
+$(BUILD)/pebble: $(CLI) src/run.h src/script.h $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(CLI) $(LIB) $(LDLIBS)
 
-$(BUILD)/pebble-san: $(CLI) src/script.h $(LIB) $(HDR)
+$(BUILD)/pebble-san: $(CLI) src/run.h src/script.h $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ $(CLI) $(LIB) $(LDLIBS)
 
@@ -29,7 +29,7 @@ $(BUILD)/mutate: tests/mutate.c $(LIB) $(HDR)
 HOOKS = -include tests/alloc-hooks.h tests/alloc-hooks.c
 HOOKDEP = tests/alloc-hooks.h tests/alloc-hooks.c
 
-$(BUILD)/pebble-alloc: $(CLI) src/script.h $(LIB) $(HDR) $(HOOKDEP)
+$(BUILD)/pebble-alloc: $(CLI) src/run.h src/script.h $(LIB) $(HDR) $(HOOKDEP)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ $(HOOKS) $(CLI) $(LIB) $(LDLIBS)
 

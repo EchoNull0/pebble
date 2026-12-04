@@ -14,7 +14,6 @@ typedef struct {
     uint8_t result; /* value type or PB_VOID */
     uint8_t unreachable;
     uint32_t height; /* value stack height on entry */
-    uint32_t start;  /* index of the opening instruction */
 } frame;
 
 /* A run of locals, by the index just past its end. */
@@ -46,9 +45,7 @@ typedef struct {
 
     /* Filled in only when the caller asked for an analysis. */
     pb_analysis *analysis;
-    const pb_code *code;
     pb_funcinfo *info;
-    uint32_t at; /* index of the instruction being checked */
     int no_memory;
 } checker;
 
@@ -106,7 +103,7 @@ static uint8_t pop(checker *c, uint8_t want) {
 static void push_frame(checker *c, uint8_t op, uint8_t result) {
     if (c->nframes == c->frames_cap)
         c->frames = grow(c, c->frames, &c->frames_cap, sizeof *c->frames);
-    c->frames[c->nframes++] = (frame){op, result, 0, c->nvalues, c->at};
+    c->frames[c->nframes++] = (frame){op, result, 0, c->nvalues};
 }
 
 /* Checks that the current frame left exactly its result on the stack. */
@@ -126,30 +123,6 @@ static uint8_t label_type(checker *c, uint32_t depth) {
     if (depth >= c->nframes) fail(c, "unknown label");
     const frame *f = &c->frames[c->nframes - 1 - depth];
     return f->op == 0x03 ? PB_VOID : f->result; /* loops branch to the start */
-}
-
-/* ---- branch targets ---- */
-
-static void add_jump(checker *c, pb_jump j) {
-    pb_funcinfo *f = c->info;
-    if (f->njumps == f->jumps_cap)
-        f->jumps = grow(c, f->jumps, &f->jumps_cap, sizeof *f->jumps);
-    f->jumps[f->njumps++] = j;
-}
-
-/* Records the branch to a depth that label_type has already accepted. */
-static void record_branch(checker *c, uint32_t depth) {
-    if (!c->info) return;
-    const frame *f = &c->frames[c->nframes - 1 - depth];
-    pb_jump j = {0, f->height, f->op != 0x03 && f->result != PB_VOID};
-    if (f->op == 0) j.target = c->code->body.len - 1; /* the final end returns */
-    else if (f->op == 0x03) j.target = f->start + 1;
-    else j.target = c->code->body.code[f->start].u.block.end + 1;
-    add_jump(c, j);
-}
-
-static void first_jump(checker *c) {
-    if (c->info) c->info->jump_at[c->at] = c->info->njumps;
 }
 
 /* ---- instructions ---- */
@@ -256,10 +229,6 @@ static void instruction(checker *c, const pb_instr *in) {
     case 0x05: /* else: the decoder guarantees an open if */
         close_values(c);
         top(c)->unreachable = 0;
-        if (c->info) { /* reached from the then branch: skip past the end */
-            first_jump(c);
-            add_jump(c, (pb_jump){c->code->body.code[top(c)->start].u.block.end + 1, 0, 0});
-        }
         break;
     case 0x0b: {
         close_values(c);
@@ -270,8 +239,6 @@ static void instruction(checker *c, const pb_instr *in) {
     }
     case 0x0c: {
         uint8_t t = label_type(c, in->u.index);
-        first_jump(c);
-        record_branch(c, in->u.index);
         if (t != PB_VOID) pop(c, t);
         set_unreachable(c);
         break;
@@ -279,8 +246,6 @@ static void instruction(checker *c, const pb_instr *in) {
     case 0x0d: {
         pop(c, PB_I32);
         uint8_t t = label_type(c, in->u.index);
-        first_jump(c);
-        record_branch(c, in->u.index);
         if (t != PB_VOID) {
             pop(c, t);
             push(c, t);
@@ -292,9 +257,6 @@ static void instruction(checker *c, const pb_instr *in) {
         uint8_t t = label_type(c, in->u.table.labels[in->u.table.count]);
         for (uint32_t i = 0; i < in->u.table.count; i++)
             if (label_type(c, in->u.table.labels[i]) != t) fail(c, "type mismatch");
-        first_jump(c);
-        for (uint32_t i = 0; i <= in->u.table.count; i++)
-            record_branch(c, in->u.table.labels[i]);
         if (t != PB_VOID) pop(c, t);
         set_unreachable(c);
         break;
@@ -363,18 +325,14 @@ static void function(checker *c, uint32_t index) {
         c->locals[i] = (span){end, code->runs[i].type};
     }
 
-    c->code = code;
-    if (c->analysis) {
-        c->info = &c->analysis->funcs[index];
-        c->info->jump_at = array(c, code->body.len, sizeof *c->info->jump_at);
-    }
+    if (c->analysis) c->info = &c->analysis->funcs[index];
 
-    c->nvalues = c->nframes = c->at = 0;
+    c->nvalues = c->nframes = 0;
     push_frame(c, 0, c->type->nresults ? c->type->results[0] : PB_VOID);
     c->why->in_code = 1;
     c->why->func = index;
     for (uint32_t i = 0; i < code->body.len; i++) {
-        c->why->instr = c->at = i;
+        c->why->instr = i;
         instruction(c, &code->body.code[i]);
     }
     c->why->in_code = 0;
@@ -526,10 +484,6 @@ int pb_validate(const pb_module *m, pb_invalid *why) {
 }
 
 void pb_analysis_free(pb_analysis *a) {
-    for (uint32_t i = 0; i < a->nfuncs; i++) {
-        free(a->funcs[i].jump_at);
-        free(a->funcs[i].jumps);
-    }
     free(a->funcs);
     memset(a, 0, sizeof *a);
 }

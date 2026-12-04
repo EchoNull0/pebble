@@ -2,8 +2,8 @@
  * stack, so recursion in the guest never recurses in C. Validation has already
  * established types and index ranges; only the checks the specification makes
  * at run time remain here. */
+#include "compile.h"
 #include "exec.h"
-#include "validate.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -27,8 +27,8 @@ struct pb_func {
     const pb_functype *type;
     /* Defined functions. */
     pb_instance *instance;
-    const pb_code *code;
-    const pb_funcinfo *info;
+    const pb_compiled *body;
+    uint32_t nlocals; /* parameters not included */
     /* Host functions. */
     pb_hostfn host;
     void *context;
@@ -53,7 +53,8 @@ struct pb_global_cell {
 
 struct pb_instance {
     const pb_module *m;
-    pb_analysis analysis;
+    pb_compiled *bodies; /* of the defined functions */
+    uint32_t nbodies;
     pb_func **funcs; /* index spaces: imports first, then definitions */
     pb_global_cell **globals;
     pb_table *table;
@@ -70,8 +71,8 @@ struct block {
 
 typedef struct {
     pb_func *func;
-    const pb_instr *ip;
-    uint64_t *locals;
+    const pb_op *ip;
+    uint64_t *fp;
 } activation;
 
 struct pb_store {
@@ -279,22 +280,85 @@ static uint64_t rotr64(uint64_t v, uint64_t n) { return v >> (n & 63) | v << (-n
 
 /* ---- interpreter ---- */
 
+/* Instructions are dispatched through a table of label addresses, an extension
+ * that GCC and Clang share. */
+#pragma GCC diagnostic ignored "-Wpedantic"
+
 /* Runs f, whose arguments are already at the bottom of the stack, and leaves
  * its results there. Returns NULL or a trap message. */
 static const char *execute(pb_store *s, pb_func *f) {
+    static const void *const handlers[OP_COUNT] = {
+        [0x45] = &&op_45, [0x46] = &&op_46, [OP_IMM + 0x46] = &&imm_46,
+        [OP_BR_CMP + 0x46] = &&br_46, [OP_BR_CMP_IMM + 0x46] = &&bri_46, [0x47] = &&op_47,
+        [OP_IMM + 0x47] = &&imm_47, [OP_BR_CMP + 0x47] = &&br_47, [OP_BR_CMP_IMM + 0x47] = &&bri_47,
+        [0x48] = &&op_48, [OP_IMM + 0x48] = &&imm_48, [OP_BR_CMP + 0x48] = &&br_48,
+        [OP_BR_CMP_IMM + 0x48] = &&bri_48, [0x49] = &&op_49, [OP_IMM + 0x49] = &&imm_49,
+        [OP_BR_CMP + 0x49] = &&br_49, [OP_BR_CMP_IMM + 0x49] = &&bri_49, [0x4a] = &&op_4a,
+        [OP_IMM + 0x4a] = &&imm_4a, [OP_BR_CMP + 0x4a] = &&br_4a, [OP_BR_CMP_IMM + 0x4a] = &&bri_4a,
+        [0x4b] = &&op_4b, [OP_IMM + 0x4b] = &&imm_4b, [OP_BR_CMP + 0x4b] = &&br_4b,
+        [OP_BR_CMP_IMM + 0x4b] = &&bri_4b, [0x4c] = &&op_4c, [OP_IMM + 0x4c] = &&imm_4c,
+        [OP_BR_CMP + 0x4c] = &&br_4c, [OP_BR_CMP_IMM + 0x4c] = &&bri_4c, [0x4d] = &&op_4d,
+        [OP_IMM + 0x4d] = &&imm_4d, [OP_BR_CMP + 0x4d] = &&br_4d, [OP_BR_CMP_IMM + 0x4d] = &&bri_4d,
+        [0x4e] = &&op_4e, [OP_IMM + 0x4e] = &&imm_4e, [OP_BR_CMP + 0x4e] = &&br_4e,
+        [OP_BR_CMP_IMM + 0x4e] = &&bri_4e, [0x4f] = &&op_4f, [OP_IMM + 0x4f] = &&imm_4f,
+        [OP_BR_CMP + 0x4f] = &&br_4f, [OP_BR_CMP_IMM + 0x4f] = &&bri_4f, [0x50] = &&op_50,
+        [0x51] = &&op_51, [OP_IMM + 0x51] = &&imm_51, [0x52] = &&op_52, [OP_IMM + 0x52] = &&imm_52,
+        [0x53] = &&op_53, [OP_IMM + 0x53] = &&imm_53, [0x54] = &&op_54, [OP_IMM + 0x54] = &&imm_54,
+        [0x55] = &&op_55, [OP_IMM + 0x55] = &&imm_55, [0x56] = &&op_56, [OP_IMM + 0x56] = &&imm_56,
+        [0x57] = &&op_57, [OP_IMM + 0x57] = &&imm_57, [0x58] = &&op_58, [OP_IMM + 0x58] = &&imm_58,
+        [0x59] = &&op_59, [OP_IMM + 0x59] = &&imm_59, [0x5a] = &&op_5a, [OP_IMM + 0x5a] = &&imm_5a,
+        [0x5b] = &&op_5b, [0x5c] = &&op_5c, [0x5d] = &&op_5d, [0x5e] = &&op_5e, [0x5f] = &&op_5f,
+        [0x60] = &&op_60, [0x61] = &&op_61, [0x62] = &&op_62, [0x63] = &&op_63, [0x64] = &&op_64,
+        [0x65] = &&op_65, [0x66] = &&op_66, [0x67] = &&op_67, [0x68] = &&op_68, [0x69] = &&op_69,
+        [0x6a] = &&op_6a, [OP_IMM + 0x6a] = &&imm_6a, [0x6b] = &&op_6b, [OP_IMM + 0x6b] = &&imm_6b,
+        [0x6c] = &&op_6c, [OP_IMM + 0x6c] = &&imm_6c, [0x6d] = &&op_6d, [0x6e] = &&op_6e,
+        [0x6f] = &&op_6f, [0x70] = &&op_70, [0x71] = &&op_71, [OP_IMM + 0x71] = &&imm_71,
+        [0x72] = &&op_72, [OP_IMM + 0x72] = &&imm_72, [0x73] = &&op_73, [OP_IMM + 0x73] = &&imm_73,
+        [0x74] = &&op_74, [OP_IMM + 0x74] = &&imm_74, [0x75] = &&op_75, [OP_IMM + 0x75] = &&imm_75,
+        [0x76] = &&op_76, [OP_IMM + 0x76] = &&imm_76, [0x77] = &&op_77, [0x78] = &&op_78,
+        [0x79] = &&op_79, [0x7a] = &&op_7a, [0x7b] = &&op_7b, [0x7c] = &&op_7c,
+        [OP_IMM + 0x7c] = &&imm_7c, [0x7d] = &&op_7d, [OP_IMM + 0x7d] = &&imm_7d, [0x7e] = &&op_7e,
+        [OP_IMM + 0x7e] = &&imm_7e, [0x7f] = &&op_7f, [0x80] = &&op_80, [0x81] = &&op_81,
+        [0x82] = &&op_82, [0x83] = &&op_83, [OP_IMM + 0x83] = &&imm_83, [0x84] = &&op_84,
+        [OP_IMM + 0x84] = &&imm_84, [0x85] = &&op_85, [OP_IMM + 0x85] = &&imm_85, [0x86] = &&op_86,
+        [OP_IMM + 0x86] = &&imm_86, [0x87] = &&op_87, [OP_IMM + 0x87] = &&imm_87, [0x88] = &&op_88,
+        [OP_IMM + 0x88] = &&imm_88, [0x89] = &&op_89, [0x8a] = &&op_8a, [0x8b] = &&op_8b,
+        [0x8c] = &&op_8c, [0x8d] = &&op_8d, [0x8e] = &&op_8e, [0x8f] = &&op_8f, [0x90] = &&op_90,
+        [0x91] = &&op_91, [0x92] = &&op_92, [0x93] = &&op_93, [0x94] = &&op_94, [0x95] = &&op_95,
+        [0x96] = &&op_96, [0x97] = &&op_97, [0x98] = &&op_98, [0x99] = &&op_99, [0x9a] = &&op_9a,
+        [0x9b] = &&op_9b, [0x9c] = &&op_9c, [0x9d] = &&op_9d, [0x9e] = &&op_9e, [0x9f] = &&op_9f,
+        [0xa0] = &&op_a0, [0xa1] = &&op_a1, [0xa2] = &&op_a2, [0xa3] = &&op_a3, [0xa4] = &&op_a4,
+        [0xa5] = &&op_a5, [0xa6] = &&op_a6, [0xa7] = &&op_a7, [0xa8] = &&op_a8, [0xa9] = &&op_a9,
+        [0xaa] = &&op_aa, [0xab] = &&op_ab, [0xac] = &&op_ac, [0xae] = &&op_ae, [0xaf] = &&op_af,
+        [0xb0] = &&op_b0, [0xb1] = &&op_b1, [0xb2] = &&op_b2, [0xb3] = &&op_b3, [0xb4] = &&op_b4,
+        [0xb5] = &&op_b5, [0xb6] = &&op_b6, [0xb7] = &&op_b7, [0xb8] = &&op_b8, [0xb9] = &&op_b9,
+        [0xba] = &&op_ba, [0xbb] = &&op_bb, [0x28] = &&op_28, [0x29] = &&op_29, [0x2a] = &&op_2a,
+        [0x2b] = &&op_2b, [0x2c] = &&op_2c, [0x2d] = &&op_2d, [0x2e] = &&op_2e, [0x2f] = &&op_2f,
+        [0x30] = &&op_30, [0x31] = &&op_31, [0x32] = &&op_32, [0x33] = &&op_33, [0x34] = &&op_34,
+        [0x35] = &&op_35, [0x36] = &&op_36, [0x37] = &&op_37, [0x38] = &&op_38, [0x39] = &&op_39,
+        [0x3a] = &&op_3a, [0x3b] = &&op_3b, [0x3c] = &&op_3c, [0x3d] = &&op_3d, [0x3e] = &&op_3e,
+        [OP_MOVE] = &&move, [OP_CONST] = &&constant_, [OP_JUMP] = &&jump, [OP_JUMP_IF] = &&jump_if,
+        [OP_JUMP_UNLESS] = &&jump_unless, [OP_JUMP_TABLE] = &&jump_table,
+        [OP_RETURN] = &&return_void, [OP_RETURN_VALUE] = &&return_value, [OP_CALL] = &&call,
+        [OP_CALL_INDIRECT] = &&call_indirect, [OP_SELECT] = &&select_,
+        [OP_GLOBAL_GET] = &&global_get, [OP_GLOBAL_SET] = &&global_set,
+        [OP_MEMORY_SIZE] = &&memory_size, [OP_MEMORY_GROW] = &&memory_grow,
+        [OP_UNREACHABLE] = &&unreachable,
+    };
+
     uint64_t *const stack = s->stack;
     uint64_t *const stack_end = stack + s->config.stack_slots;
-    uint64_t *sp = stack + f->type->nparams;
     uint64_t fuel = s->config.fuel ? s->config.fuel : UINT64_MAX;
     uint32_t depth = 0; /* suspended callers */
 
     /* The running function. */
     pb_func *fn = NULL;
-    const pb_instr *code = NULL, *ip = NULL;
-    uint64_t *locals = NULL, *base = NULL;
+    const pb_op *code = NULL, *ip = NULL, *in = NULL;
+    uint64_t *fp = NULL; /* parameters, locals, then operand slots */
     pb_instance *inst = NULL;
 
     pb_func *callee = f;
+    uint64_t *args = stack;
 
 #define TRAP(msg) return (msg)
 #define BURN() \
@@ -304,359 +368,370 @@ static const char *execute(pb_store *s, pb_func *f) {
 #define LOAD_FRAME() \
     do { \
         inst = fn->instance; \
-        code = fn->code->body.code; \
-        base = locals + fn->type->nparams + fn->code->nlocals; \
+        code = fn->body->code; \
+    } while (0)
+#define NEXT \
+    do { \
+        in = ip++; \
+        goto *handlers[in->op]; \
+    } while (0)
+#define JUMP(target) \
+    do { \
+        ip = code + (target); \
+        if (ip <= in) BURN(); \
+        NEXT; \
     } while (0)
 
-enter: { /* call callee, whose arguments are on top of the stack */
+#define I32(slot) ((uint32_t)(slot))
+#define S32(slot) ((int32_t)(uint32_t)(slot))
+#define S64(slot) ((int64_t)(slot))
+#define IMMEDIATE ((uint64_t)(int64_t)(int32_t)in->b)
+#define UNARY(expr_) \
+    { \
+        uint64_t a = fp[in->a]; \
+        fp[in->d] = (expr_); \
+        NEXT; \
+    }
+/* Binary operators read a and b and write d. */
+#define OPERATE(second, expr_) \
+    { \
+        uint64_t a = fp[in->a], b = (second); \
+        fp[in->d] = (expr_); \
+        NEXT; \
+    }
+#define BINARY(expr_) OPERATE(fp[in->b], expr_)
+#define BINARY_IMM(op, expr_) \
+    op_##op: OPERATE(fp[in->b], expr_) \
+    imm_##op: OPERATE(IMMEDIATE, expr_)
+#define TEST(second, expr_) \
+    { \
+        uint64_t a = fp[in->a], b = (second); \
+        if (expr_) JUMP(in->d); \
+        NEXT; \
+    }
+#define BRANCH_CMP(op, expr_) \
+    br_##op: TEST(fp[in->b], expr_) \
+    bri_##op: TEST(IMMEDIATE, expr_)
+#define GUARDED(expr_, ...) \
+    { \
+        uint64_t a = fp[in->a], b = fp[in->b]; \
+        __VA_ARGS__ \
+        fp[in->d] = (expr_); \
+        NEXT; \
+    }
+
+enter: { /* call callee, whose arguments start at args */
         BURN();
         const pb_functype *t = callee->type;
-        uint64_t *args = sp - t->nparams;
         if (callee->host) {
             size_t need = t->nparams > t->nresults ? t->nparams : t->nresults;
             if (need > (size_t)(stack_end - args)) TRAP("call stack exhausted");
             const char *message = callee->host(callee->context, args);
             if (message) TRAP(message);
-            sp = args + t->nresults;
-            if (!fn) goto finished;
+            if (!fn) return NULL;
         } else {
-            uint64_t need = (uint64_t)callee->code->nlocals + callee->info->max_height;
-            if (need > (uint64_t)(stack_end - sp)) TRAP("call stack exhausted");
+            if (callee->body->frame_slots > (uint64_t)(stack_end - args))
+                TRAP("call stack exhausted");
             if (fn) {
                 if (depth == s->config.call_depth) TRAP("call stack exhausted");
-                s->frames[depth++] = (activation){fn, ip, locals};
+                s->frames[depth++] = (activation){fn, ip, fp};
             }
-            memset(sp, 0, (size_t)callee->code->nlocals * sizeof *sp);
+            memset(args + t->nparams, 0, (size_t)callee->nlocals * sizeof *args);
             fn = callee;
-            locals = args;
+            fp = args;
             LOAD_FRAME();
             ip = code;
-            sp = base;
         }
+        NEXT;
     }
 
-    for (;;) {
-        const pb_instr *in = ip++;
-        const pb_jump *jump;
+return_value:
+    fp[0] = fp[in->a];
+return_void:
+    if (!depth) return NULL;
+    {
+        activation a = s->frames[--depth];
+        fn = a.func;
+        ip = a.ip;
+        fp = a.fp;
+        LOAD_FRAME();
+    }
+    NEXT;
 
-#define TOP sp[-1]
-#define I32(slot) ((uint32_t)(slot))
-#define S32(slot) ((int32_t)(uint32_t)(slot))
-#define S64(slot) ((int64_t)(slot))
-/* Binary operators replace the two operands, a below b, with one result. */
-#define BINARY(expr_) \
-    do { \
-        uint64_t b = *--sp, a = TOP; \
-        TOP = (expr_); \
-    } while (0)
-#define UNARY(expr_) \
-    do { \
-        uint64_t a = TOP; \
-        TOP = (expr_); \
-    } while (0)
-#define JUMP_AT (&fn->info->jumps[fn->info->jump_at[in - code]])
+call:
+    callee = inst->funcs[in->a];
+    args = fp + in->d;
+    goto enter;
+call_indirect: {
+        uint32_t i = I32(fp[in->b]);
+        if (i >= inst->table->size) TRAP("undefined element");
+        callee = inst->table->elements[i];
+        if (!callee) TRAP("uninitialized element");
+        if (!same_type(callee->type, &inst->m->types[in->a])) TRAP("indirect call type mismatch");
+        args = fp + in->d;
+        goto enter;
+    }
 
-        switch (in->op) {
-        case 0x00: TRAP("unreachable");
-        case 0x01: case 0x02: case 0x03: break;
-        case 0x04: /* if */
-            if (!I32(*--sp))
-                ip = code + (in->u.block.other ? in->u.block.other : in->u.block.end) + 1;
-            break;
-        case 0x05: ip = code + JUMP_AT->target; break; /* else */
-        case 0x0b: /* end */
-            if (ip != code + fn->code->body.len) break;
-            goto leave;
-        case 0x0c: jump = JUMP_AT; goto branch;
-        case 0x0d:
-            if (!I32(*--sp)) break;
-            jump = JUMP_AT;
-            goto branch;
-        case 0x0e: {
-            uint32_t i = I32(*--sp);
-            if (i > in->u.table.count) i = in->u.table.count;
-            jump = JUMP_AT + i;
-            goto branch;
-        }
-        case 0x0f: goto leave;
-        case 0x10:
-            callee = inst->funcs[in->u.index];
-            goto enter;
-        case 0x11: {
-            uint32_t i = I32(*--sp);
-            if (i >= inst->table->size) TRAP("undefined element");
-            callee = inst->table->elements[i];
-            if (!callee) TRAP("uninitialized element");
-            if (!same_type(callee->type, &inst->m->types[in->u.index]))
-                TRAP("indirect call type mismatch");
-            goto enter;
-        }
-        case 0x1a: sp--; break;
-        case 0x1b: {
-            uint32_t cond = I32(*--sp);
-            sp--;
-            if (!cond) TOP = sp[0];
-            break;
-        }
-        case 0x20: *sp++ = locals[in->u.index]; break;
-        case 0x21: locals[in->u.index] = *--sp; break;
-        case 0x22: locals[in->u.index] = TOP; break;
-        case 0x23: *sp++ = inst->globals[in->u.index]->value; break;
-        case 0x24: inst->globals[in->u.index]->value = *--sp; break;
+unreachable:
+    TRAP("unreachable");
+move:
+    fp[in->d] = fp[in->a];
+    NEXT;
+constant_:
+    fp[in->d] = in->a | (uint64_t)in->b << 32;
+    NEXT;
+jump:
+    JUMP(in->d);
+jump_if:
+    if (I32(fp[in->a])) JUMP(in->d);
+    NEXT;
+jump_unless:
+    if (!I32(fp[in->a])) JUMP(in->d);
+    NEXT;
+jump_table: {
+        uint32_t i = I32(fp[in->a]);
+        ip += i < in->b ? i : in->b;
+        NEXT;
+    }
+select_:
+    if (!I32(fp[in->a])) fp[in->d] = fp[in->b];
+    NEXT;
+global_get:
+    fp[in->d] = inst->globals[in->a]->value;
+    NEXT;
+global_set:
+    inst->globals[in->a]->value = fp[in->b];
+    NEXT;
+memory_size:
+    fp[in->d] = inst->memory->pages;
+    NEXT;
+memory_grow:
+    fp[in->d] = grow_memory(s, inst->memory, I32(fp[in->a]));
+    NEXT;
 
 /* The effective address is a 33 bit sum, so it cannot wrap. */
-#define ADDRESS(slot, width) \
-    uint64_t ea = (uint64_t)I32(slot) + in->u.mem.offset; \
+#define ADDRESS(width) \
+    uint64_t ea = (uint64_t)I32(fp[in->a]) + in->b; \
     if (ea + (width) > (uint64_t)inst->memory->pages * PAGE_SIZE) \
         TRAP("out of bounds memory access")
 #define LOAD(ctype, expr_) \
     { \
-        ADDRESS(TOP, sizeof(ctype)); \
+        ADDRESS(sizeof(ctype)); \
         ctype v; \
         memcpy(&v, inst->memory->data + ea, sizeof v); \
-        TOP = (expr_); \
-        break; \
+        fp[in->d] = (expr_); \
+        NEXT; \
     }
 #define STORE(ctype) \
     { \
-        ctype v = (ctype)*--sp; \
-        uint64_t address = *--sp; \
-        ADDRESS(address, sizeof v); \
+        ctype v = (ctype)fp[in->d]; \
+        ADDRESS(sizeof v); \
         memcpy(inst->memory->data + ea, &v, sizeof v); \
-        break; \
+        NEXT; \
     }
-        case 0x28: case 0x2a: LOAD(uint32_t, v)
-        case 0x29: case 0x2b: LOAD(uint64_t, v)
-        case 0x2c: LOAD(int8_t, (uint64_t)(uint32_t)(int32_t)v)
-        case 0x2d: LOAD(uint8_t, v)
-        case 0x2e: LOAD(int16_t, (uint64_t)(uint32_t)(int32_t)v)
-        case 0x2f: LOAD(uint16_t, v)
-        case 0x30: LOAD(int8_t, (uint64_t)(int64_t)v)
-        case 0x31: LOAD(uint8_t, v)
-        case 0x32: LOAD(int16_t, (uint64_t)(int64_t)v)
-        case 0x33: LOAD(uint16_t, v)
-        case 0x34: LOAD(int32_t, (uint64_t)(int64_t)v)
-        case 0x35: LOAD(uint32_t, v)
-        case 0x36: case 0x38: STORE(uint32_t)
-        case 0x37: case 0x39: STORE(uint64_t)
-        case 0x3a: case 0x3c: STORE(uint8_t)
-        case 0x3b: case 0x3d: STORE(uint16_t)
-        case 0x3e: STORE(uint32_t)
-        case 0x3f: *sp++ = inst->memory->pages; break;
-        case 0x40: TOP = grow_memory(s, inst->memory, I32(TOP)); break;
-
-        case 0x41: *sp++ = in->u.i32; break;
-        case 0x42: *sp++ = in->u.i64; break;
-        case 0x43: *sp++ = in->u.f32; break;
-        case 0x44: *sp++ = in->u.f64; break;
-
-        /* i32 comparisons */
-        case 0x45: UNARY(I32(a) == 0); break;
-        case 0x46: BINARY(I32(a) == I32(b)); break;
-        case 0x47: BINARY(I32(a) != I32(b)); break;
-        case 0x48: BINARY(S32(a) < S32(b)); break;
-        case 0x49: BINARY(I32(a) < I32(b)); break;
-        case 0x4a: BINARY(S32(a) > S32(b)); break;
-        case 0x4b: BINARY(I32(a) > I32(b)); break;
-        case 0x4c: BINARY(S32(a) <= S32(b)); break;
-        case 0x4d: BINARY(I32(a) <= I32(b)); break;
-        case 0x4e: BINARY(S32(a) >= S32(b)); break;
-        case 0x4f: BINARY(I32(a) >= I32(b)); break;
-        /* i64 comparisons */
-        case 0x50: UNARY(a == 0); break;
-        case 0x51: BINARY(a == b); break;
-        case 0x52: BINARY(a != b); break;
-        case 0x53: BINARY(S64(a) < S64(b)); break;
-        case 0x54: BINARY(a < b); break;
-        case 0x55: BINARY(S64(a) > S64(b)); break;
-        case 0x56: BINARY(a > b); break;
-        case 0x57: BINARY(S64(a) <= S64(b)); break;
-        case 0x58: BINARY(a <= b); break;
-        case 0x59: BINARY(S64(a) >= S64(b)); break;
-        case 0x5a: BINARY(a >= b); break;
-        /* float comparisons */
-        case 0x5b: BINARY(as_f32(a) == as_f32(b)); break;
-        case 0x5c: BINARY(as_f32(a) != as_f32(b)); break;
-        case 0x5d: BINARY(as_f32(a) < as_f32(b)); break;
-        case 0x5e: BINARY(as_f32(a) > as_f32(b)); break;
-        case 0x5f: BINARY(as_f32(a) <= as_f32(b)); break;
-        case 0x60: BINARY(as_f32(a) >= as_f32(b)); break;
-        case 0x61: BINARY(as_f64(a) == as_f64(b)); break;
-        case 0x62: BINARY(as_f64(a) != as_f64(b)); break;
-        case 0x63: BINARY(as_f64(a) < as_f64(b)); break;
-        case 0x64: BINARY(as_f64(a) > as_f64(b)); break;
-        case 0x65: BINARY(as_f64(a) <= as_f64(b)); break;
-        case 0x66: BINARY(as_f64(a) >= as_f64(b)); break;
-
-        /* i32 arithmetic */
-        case 0x67: UNARY(I32(a) ? (uint32_t)__builtin_clz(I32(a)) : 32); break;
-        case 0x68: UNARY(I32(a) ? (uint32_t)__builtin_ctz(I32(a)) : 32); break;
-        case 0x69: UNARY((uint32_t)__builtin_popcount(I32(a))); break;
-        case 0x6a: BINARY(I32(a + b)); break;
-        case 0x6b: BINARY(I32(a - b)); break;
-        case 0x6c: BINARY(I32(a * b)); break;
-        case 0x6d:
-            if (!I32(sp[-1])) TRAP("integer divide by zero");
-            if (I32(sp[-2]) == 0x80000000u && S32(sp[-1]) == -1) TRAP("integer overflow");
-            BINARY((uint32_t)(S32(a) / S32(b)));
-            break;
-        case 0x6e:
-            if (!I32(sp[-1])) TRAP("integer divide by zero");
-            BINARY(I32(a) / I32(b));
-            break;
-        case 0x6f:
-            if (!I32(sp[-1])) TRAP("integer divide by zero");
-            BINARY(S32(b) == -1 ? 0 : (uint32_t)(S32(a) % S32(b)));
-            break;
-        case 0x70:
-            if (!I32(sp[-1])) TRAP("integer divide by zero");
-            BINARY(I32(a) % I32(b));
-            break;
-        case 0x71: BINARY(I32(a & b)); break;
-        case 0x72: BINARY(I32(a | b)); break;
-        case 0x73: BINARY(I32(a ^ b)); break;
-        case 0x74: BINARY(I32(I32(a) << (b & 31))); break;
-        case 0x75: BINARY((uint32_t)(S32(a) >> (b & 31))); break;
-        case 0x76: BINARY(I32(a) >> (b & 31)); break;
-        case 0x77: BINARY(rotl32(I32(a), I32(b))); break;
-        case 0x78: BINARY(rotr32(I32(a), I32(b))); break;
-
-        /* i64 arithmetic */
-        case 0x79: UNARY(a ? (uint64_t)__builtin_clzll(a) : 64); break;
-        case 0x7a: UNARY(a ? (uint64_t)__builtin_ctzll(a) : 64); break;
-        case 0x7b: UNARY((uint64_t)__builtin_popcountll(a)); break;
-        case 0x7c: BINARY(a + b); break;
-        case 0x7d: BINARY(a - b); break;
-        case 0x7e: BINARY(a * b); break;
-        case 0x7f:
-            if (!sp[-1]) TRAP("integer divide by zero");
-            if (sp[-2] == (uint64_t)1 << 63 && S64(sp[-1]) == -1) TRAP("integer overflow");
-            BINARY((uint64_t)(S64(a) / S64(b)));
-            break;
-        case 0x80:
-            if (!sp[-1]) TRAP("integer divide by zero");
-            BINARY(a / b);
-            break;
-        case 0x81:
-            if (!sp[-1]) TRAP("integer divide by zero");
-            BINARY(S64(b) == -1 ? 0 : (uint64_t)(S64(a) % S64(b)));
-            break;
-        case 0x82:
-            if (!sp[-1]) TRAP("integer divide by zero");
-            BINARY(a % b);
-            break;
-        case 0x83: BINARY(a & b); break;
-        case 0x84: BINARY(a | b); break;
-        case 0x85: BINARY(a ^ b); break;
-        case 0x86: BINARY(a << (b & 63)); break;
-        case 0x87: BINARY((uint64_t)(S64(a) >> (b & 63))); break;
-        case 0x88: BINARY(a >> (b & 63)); break;
-        case 0x89: BINARY(rotl64(a, b)); break;
-        case 0x8a: BINARY(rotr64(a, b)); break;
-
-        /* f32 arithmetic; abs, neg and copysign only touch the sign bit */
-        case 0x8b: UNARY(I32(a) & 0x7fffffffu); break;
-        case 0x8c: UNARY(I32(a) ^ 0x80000000u); break;
-        case 0x8d: UNARY(from_f32(f32_ceil(as_f32(a)))); break;
-        case 0x8e: UNARY(from_f32(f32_floor(as_f32(a)))); break;
-        case 0x8f: UNARY(from_f32(f32_trunc(as_f32(a)))); break;
-        case 0x90: UNARY(from_f32(f32_nearest(as_f32(a)))); break;
-        case 0x91: UNARY(from_f32(f32_sqrt(as_f32(a)))); break;
-        case 0x92: BINARY(from_f32(as_f32(a) + as_f32(b))); break;
-        case 0x93: BINARY(from_f32(as_f32(a) - as_f32(b))); break;
-        case 0x94: BINARY(from_f32(as_f32(a) * as_f32(b))); break;
-        case 0x95: BINARY(from_f32(as_f32(a) / as_f32(b))); break;
-        case 0x96: BINARY(from_f32(f32_min(as_f32(a), as_f32(b)))); break;
-        case 0x97: BINARY(from_f32(f32_max(as_f32(a), as_f32(b)))); break;
-        case 0x98: BINARY((I32(a) & 0x7fffffffu) | (I32(b) & 0x80000000u)); break;
-
-        /* f64 arithmetic */
-        case 0x99: UNARY(a & ~((uint64_t)1 << 63)); break;
-        case 0x9a: UNARY(a ^ (uint64_t)1 << 63); break;
-        case 0x9b: UNARY(from_f64(f64_ceil(as_f64(a)))); break;
-        case 0x9c: UNARY(from_f64(f64_floor(as_f64(a)))); break;
-        case 0x9d: UNARY(from_f64(f64_trunc(as_f64(a)))); break;
-        case 0x9e: UNARY(from_f64(f64_nearest(as_f64(a)))); break;
-        case 0x9f: UNARY(from_f64(f64_sqrt(as_f64(a)))); break;
-        case 0xa0: BINARY(from_f64(as_f64(a) + as_f64(b))); break;
-        case 0xa1: BINARY(from_f64(as_f64(a) - as_f64(b))); break;
-        case 0xa2: BINARY(from_f64(as_f64(a) * as_f64(b))); break;
-        case 0xa3: BINARY(from_f64(as_f64(a) / as_f64(b))); break;
-        case 0xa4: BINARY(from_f64(f64_min(as_f64(a), as_f64(b)))); break;
-        case 0xa5: BINARY(from_f64(f64_max(as_f64(a), as_f64(b)))); break;
-        case 0xa6: BINARY((a & ~((uint64_t)1 << 63)) | (b & (uint64_t)1 << 63)); break;
-
-        /* conversions */
-        case 0xa7: UNARY(I32(a)); break;
+    op_28: LOAD(uint32_t, v)
+    op_29: LOAD(uint64_t, v)
+    op_2a: LOAD(uint32_t, v)
+    op_2b: LOAD(uint64_t, v)
+    op_2c: LOAD(int8_t, (uint64_t)(uint32_t)(int32_t)v)
+    op_2d: LOAD(uint8_t, v)
+    op_2e: LOAD(int16_t, (uint64_t)(uint32_t)(int32_t)v)
+    op_2f: LOAD(uint16_t, v)
+    op_30: LOAD(int8_t, (uint64_t)(int64_t)v)
+    op_31: LOAD(uint8_t, v)
+    op_32: LOAD(int16_t, (uint64_t)(int64_t)v)
+    op_33: LOAD(uint16_t, v)
+    op_34: LOAD(int32_t, (uint64_t)(int64_t)v)
+    op_35: LOAD(uint32_t, v)
+    op_36: STORE(uint32_t)
+    op_37: STORE(uint64_t)
+    op_38: STORE(uint32_t)
+    op_39: STORE(uint64_t)
+    op_3a: STORE(uint8_t)
+    op_3b: STORE(uint16_t)
+    op_3c: STORE(uint8_t)
+    op_3d: STORE(uint16_t)
+    op_3e: STORE(uint32_t)
 
 /* Truncation traps unless low and high strictly or inclusively bracket the
  * operand. Every f32 is exact as a double, so one set of bounds serves both. */
 #define TRUNCATE(read, in_range, result) \
     { \
-        double x = (double)read(TOP); \
+        double x = (double)read(fp[in->a]); \
         if (isnan(x)) TRAP("invalid conversion to integer"); \
         if (!(in_range)) TRAP("integer overflow"); \
-        TOP = (result); \
-        break; \
+        fp[in->d] = (result); \
+        NEXT; \
     }
 #define FITS_S32 (x > -2147483649.0 && x < 2147483648.0)
 #define FITS_U32 (x > -1.0 && x < 4294967296.0)
 #define FITS_S64 (x >= -9223372036854775808.0 && x < 9223372036854775808.0)
 #define FITS_U64 (x > -1.0 && x < 18446744073709551616.0)
-        case 0xa8: TRUNCATE(as_f32, FITS_S32, (uint32_t)(int32_t)x)
-        case 0xa9: TRUNCATE(as_f32, FITS_U32, (uint32_t)x)
-        case 0xaa: TRUNCATE(as_f64, FITS_S32, (uint32_t)(int32_t)x)
-        case 0xab: TRUNCATE(as_f64, FITS_U32, (uint32_t)x)
-        case 0xac: UNARY((uint64_t)(int64_t)S32(a)); break;
-        case 0xad: UNARY(I32(a)); break;
-        case 0xae: TRUNCATE(as_f32, FITS_S64, (uint64_t)(int64_t)x)
-        case 0xaf: TRUNCATE(as_f32, FITS_U64, (uint64_t)x)
-        case 0xb0: TRUNCATE(as_f64, FITS_S64, (uint64_t)(int64_t)x)
-        case 0xb1: TRUNCATE(as_f64, FITS_U64, (uint64_t)x)
-        /* Integers convert straight to the target width, rounding only once. */
-        case 0xb2: UNARY(from_f32((float)S32(a))); break;
-        case 0xb3: UNARY(from_f32((float)I32(a))); break;
-        case 0xb4: UNARY(from_f32((float)S64(a))); break;
-        case 0xb5: UNARY(from_f32((float)a)); break;
-        case 0xb6: UNARY(from_f32((float)as_f64(a))); break;
-        case 0xb7: UNARY(from_f64((double)S32(a))); break;
-        case 0xb8: UNARY(from_f64((double)I32(a))); break;
-        case 0xb9: UNARY(from_f64((double)S64(a))); break;
-        case 0xba: UNARY(from_f64((double)a)); break;
-        case 0xbb: UNARY(from_f64((double)as_f32(a))); break;
-        case 0xbc: case 0xbd: case 0xbe: case 0xbf: break; /* same bits */
-        default: TRAP("illegal opcode"); /* the decoder admits no others */
-        }
-        continue;
 
-    branch: {
-            uint64_t *to = base + jump->height;
-            if (jump->arity) {
-                *to = sp[-1];
-                sp = to + 1;
-            } else {
-                sp = to;
-            }
-            if (code + jump->target <= in) BURN();
-            ip = code + jump->target;
-            continue;
-        }
+    /* i32 comparisons */
+    op_45: UNARY(I32(a) == 0)
+    BINARY_IMM(46, I32(a) == I32(b))
+    BRANCH_CMP(46, I32(a) == I32(b))
+    BINARY_IMM(47, I32(a) != I32(b))
+    BRANCH_CMP(47, I32(a) != I32(b))
+    BINARY_IMM(48, S32(a) < S32(b))
+    BRANCH_CMP(48, S32(a) < S32(b))
+    BINARY_IMM(49, I32(a) < I32(b))
+    BRANCH_CMP(49, I32(a) < I32(b))
+    BINARY_IMM(4a, S32(a) > S32(b))
+    BRANCH_CMP(4a, S32(a) > S32(b))
+    BINARY_IMM(4b, I32(a) > I32(b))
+    BRANCH_CMP(4b, I32(a) > I32(b))
+    BINARY_IMM(4c, S32(a) <= S32(b))
+    BRANCH_CMP(4c, S32(a) <= S32(b))
+    BINARY_IMM(4d, I32(a) <= I32(b))
+    BRANCH_CMP(4d, I32(a) <= I32(b))
+    BINARY_IMM(4e, S32(a) >= S32(b))
+    BRANCH_CMP(4e, S32(a) >= S32(b))
+    BINARY_IMM(4f, I32(a) >= I32(b))
+    BRANCH_CMP(4f, I32(a) >= I32(b))
 
-    leave: {
-            uint32_t n = fn->type->nresults;
-            if (n) *locals = sp[-1];
-            sp = locals + n;
-            if (!depth) goto finished;
-            activation a = s->frames[--depth];
-            fn = a.func;
-            ip = a.ip;
-            locals = a.locals;
-            LOAD_FRAME();
-        }
-    }
+    /* i64 comparisons */
+    op_50: UNARY(a == 0)
+    BINARY_IMM(51, a == b)
+    BINARY_IMM(52, a != b)
+    BINARY_IMM(53, S64(a) < S64(b))
+    BINARY_IMM(54, a < b)
+    BINARY_IMM(55, S64(a) > S64(b))
+    BINARY_IMM(56, a > b)
+    BINARY_IMM(57, S64(a) <= S64(b))
+    BINARY_IMM(58, a <= b)
+    BINARY_IMM(59, S64(a) >= S64(b))
+    BINARY_IMM(5a, a >= b)
 
-finished:
-    return NULL;
+    /* float comparisons */
+    op_5b: BINARY(as_f32(a) == as_f32(b))
+    op_5c: BINARY(as_f32(a) != as_f32(b))
+    op_5d: BINARY(as_f32(a) < as_f32(b))
+    op_5e: BINARY(as_f32(a) > as_f32(b))
+    op_5f: BINARY(as_f32(a) <= as_f32(b))
+    op_60: BINARY(as_f32(a) >= as_f32(b))
+    op_61: BINARY(as_f64(a) == as_f64(b))
+    op_62: BINARY(as_f64(a) != as_f64(b))
+    op_63: BINARY(as_f64(a) < as_f64(b))
+    op_64: BINARY(as_f64(a) > as_f64(b))
+    op_65: BINARY(as_f64(a) <= as_f64(b))
+    op_66: BINARY(as_f64(a) >= as_f64(b))
+
+    /* i32 arithmetic */
+    op_67: UNARY(I32(a) ? (uint32_t)__builtin_clz(I32(a)) : 32)
+    op_68: UNARY(I32(a) ? (uint32_t)__builtin_ctz(I32(a)) : 32)
+    op_69: UNARY((uint32_t)__builtin_popcount(I32(a)))
+    BINARY_IMM(6a, I32(a + b))
+    BINARY_IMM(6b, I32(a - b))
+    BINARY_IMM(6c, I32(a * b))
+    op_6d: GUARDED((uint32_t)(S32(a) / S32(b)),
+        if (!I32(b))
+            TRAP("integer divide by zero");
+        if (I32(a) == 0x80000000u && S32(b) == -1)
+            TRAP("integer overflow");)
+    op_6e: GUARDED(I32(a) / I32(b),
+        if (!I32(b))
+            TRAP("integer divide by zero");)
+    op_6f: GUARDED(S32(b) == -1 ? 0 : (uint32_t)(S32(a) % S32(b)),
+        if (!I32(b))
+            TRAP("integer divide by zero");)
+    op_70: GUARDED(I32(a) % I32(b),
+        if (!I32(b))
+            TRAP("integer divide by zero");)
+    BINARY_IMM(71, I32(a & b))
+    BINARY_IMM(72, I32(a | b))
+    BINARY_IMM(73, I32(a ^ b))
+    BINARY_IMM(74, I32(I32(a) << (b & 31)))
+    BINARY_IMM(75, (uint32_t)(S32(a) >> (b & 31)))
+    BINARY_IMM(76, I32(a) >> (b & 31))
+    op_77: BINARY(rotl32(I32(a), I32(b)))
+    op_78: BINARY(rotr32(I32(a), I32(b)))
+
+    /* i64 arithmetic */
+    op_79: UNARY(a ? (uint64_t)__builtin_clzll(a) : 64)
+    op_7a: UNARY(a ? (uint64_t)__builtin_ctzll(a) : 64)
+    op_7b: UNARY((uint64_t)__builtin_popcountll(a))
+    BINARY_IMM(7c, a + b)
+    BINARY_IMM(7d, a - b)
+    BINARY_IMM(7e, a * b)
+    op_7f: GUARDED((uint64_t)(S64(a) / S64(b)),
+        if (!b)
+            TRAP("integer divide by zero");
+        if (a == (uint64_t)1 << 63 && S64(b) == -1)
+            TRAP("integer overflow");)
+    op_80: GUARDED(a / b,
+        if (!b)
+            TRAP("integer divide by zero");)
+    op_81: GUARDED(S64(b) == -1 ? 0 : (uint64_t)(S64(a) % S64(b)),
+        if (!b)
+            TRAP("integer divide by zero");)
+    op_82: GUARDED(a % b,
+        if (!b)
+            TRAP("integer divide by zero");)
+    BINARY_IMM(83, a & b)
+    BINARY_IMM(84, a | b)
+    BINARY_IMM(85, a ^ b)
+    BINARY_IMM(86, a << (b & 63))
+    BINARY_IMM(87, (uint64_t)(S64(a) >> (b & 63)))
+    BINARY_IMM(88, a >> (b & 63))
+    op_89: BINARY(rotl64(a, b))
+    op_8a: BINARY(rotr64(a, b))
+
+    /* f32 arithmetic; abs, neg and copysign only touch the sign bit */
+    op_8b: UNARY(I32(a) & 0x7fffffffu)
+    op_8c: UNARY(I32(a) ^ 0x80000000u)
+    op_8d: UNARY(from_f32(f32_ceil(as_f32(a))))
+    op_8e: UNARY(from_f32(f32_floor(as_f32(a))))
+    op_8f: UNARY(from_f32(f32_trunc(as_f32(a))))
+    op_90: UNARY(from_f32(f32_nearest(as_f32(a))))
+    op_91: UNARY(from_f32(f32_sqrt(as_f32(a))))
+    op_92: BINARY(from_f32(as_f32(a) + as_f32(b)))
+    op_93: BINARY(from_f32(as_f32(a) - as_f32(b)))
+    op_94: BINARY(from_f32(as_f32(a) * as_f32(b)))
+    op_95: BINARY(from_f32(as_f32(a) / as_f32(b)))
+    op_96: BINARY(from_f32(f32_min(as_f32(a), as_f32(b))))
+    op_97: BINARY(from_f32(f32_max(as_f32(a), as_f32(b))))
+    op_98: BINARY((I32(a) & 0x7fffffffu) | (I32(b) & 0x80000000u))
+
+    /* f64 arithmetic */
+    op_99: UNARY(a & ~((uint64_t)1 << 63))
+    op_9a: UNARY(a ^ (uint64_t)1 << 63)
+    op_9b: UNARY(from_f64(f64_ceil(as_f64(a))))
+    op_9c: UNARY(from_f64(f64_floor(as_f64(a))))
+    op_9d: UNARY(from_f64(f64_trunc(as_f64(a))))
+    op_9e: UNARY(from_f64(f64_nearest(as_f64(a))))
+    op_9f: UNARY(from_f64(f64_sqrt(as_f64(a))))
+    op_a0: BINARY(from_f64(as_f64(a) + as_f64(b)))
+    op_a1: BINARY(from_f64(as_f64(a) - as_f64(b)))
+    op_a2: BINARY(from_f64(as_f64(a) * as_f64(b)))
+    op_a3: BINARY(from_f64(as_f64(a) / as_f64(b)))
+    op_a4: BINARY(from_f64(f64_min(as_f64(a), as_f64(b))))
+    op_a5: BINARY(from_f64(f64_max(as_f64(a), as_f64(b))))
+    op_a6: BINARY((a & ~((uint64_t)1 << 63)) | (b & (uint64_t)1 << 63))
+
+    /* conversions */
+    op_a7: UNARY(I32(a))
+    op_a8: TRUNCATE(as_f32, FITS_S32, (uint32_t)(int32_t)x)
+    op_a9: TRUNCATE(as_f32, FITS_U32, (uint32_t)x)
+    op_aa: TRUNCATE(as_f64, FITS_S32, (uint32_t)(int32_t)x)
+    op_ab: TRUNCATE(as_f64, FITS_U32, (uint32_t)x)
+    op_ac: UNARY((uint64_t)(int64_t)S32(a))
+    op_ae: TRUNCATE(as_f32, FITS_S64, (uint64_t)(int64_t)x)
+    op_af: TRUNCATE(as_f32, FITS_U64, (uint64_t)x)
+    op_b0: TRUNCATE(as_f64, FITS_S64, (uint64_t)(int64_t)x)
+    op_b1: TRUNCATE(as_f64, FITS_U64, (uint64_t)x)
+    /* Integers convert straight to the target width, rounding only once. */
+    op_b2: UNARY(from_f32((float)S32(a)))
+    op_b3: UNARY(from_f32((float)I32(a)))
+    op_b4: UNARY(from_f32((float)S64(a)))
+    op_b5: UNARY(from_f32((float)a))
+    op_b6: UNARY(from_f32((float)as_f64(a)))
+    op_b7: UNARY(from_f64((double)S32(a)))
+    op_b8: UNARY(from_f64((double)I32(a)))
+    op_b9: UNARY(from_f64((double)S64(a)))
+    op_ba: UNARY(from_f64((double)a))
+    op_bb: UNARY(from_f64((double)as_f32(a)))
 }
 
 pb_status pb_invoke(pb_store *s, pb_func *f, const uint64_t *args, uint64_t *results,
@@ -710,7 +785,32 @@ static const char *import_value(const pb_module *m, const pb_import *im, const p
     }
 }
 
-static void release_instance(void *p) { pb_analysis_free(&((pb_instance *)p)->analysis); }
+static void release_instance(void *p) {
+    pb_instance *in = p;
+    for (uint32_t i = 0; i < in->nbodies; i++) free(in->bodies[i].code);
+    free(in->bodies);
+}
+
+/* Translates every body of an analyzed module into the instance. Returns 0 or
+ * PB_NO_MEMORY. */
+static int translate(pb_instance *in, const pb_analysis *analysis) {
+    const pb_module *m = in->m;
+    const pb_functype **types = calloc((size_t)m->nimports + m->nfuncs + 1, sizeof *types);
+    in->bodies = calloc((size_t)m->nfuncs + 1, sizeof *in->bodies);
+    int status = types && in->bodies ? 0 : PB_NO_MEMORY;
+    if (!status) {
+        size_t n = 0;
+        for (uint32_t i = 0; i < m->nimports; i++)
+            if (m->imports[i].kind == PB_EXT_FUNC) types[n++] = &m->types[m->imports[i].u.type_index];
+        for (uint32_t i = 0; i < m->nfuncs; i++) types[n++] = &m->types[m->funcs[i]];
+        for (uint32_t i = 0; !status && i < m->nfuncs; i++) {
+            status = pb_compile(m, types, i, analysis->funcs[i].max_height, &in->bodies[i]);
+            in->nbodies = i + 1;
+        }
+    }
+    free(types);
+    return status;
+}
 
 pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
                          void *context, pb_instance **out, const char **message) {
@@ -733,8 +833,12 @@ pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
     NEED(in);
     in->m = m;
     pb_invalid why;
-    int checked = pb_analyze(m, &why, &in->analysis);
+    pb_analysis analysis;
+    int checked = pb_analyze(m, &why, &analysis);
     if (checked != 0) FAIL(checked == PB_NO_MEMORY ? PB_EXHAUSTED : PB_INVALID, why.message);
+    int translated = translate(in, &analysis);
+    pb_analysis_free(&analysis);
+    NEED(translated == 0);
 
     /* Each count is bounded by the input size, so the sums cannot wrap. */
     in->funcs = own_array(s, (size_t)m->nimports + m->nfuncs, sizeof *in->funcs);
@@ -763,8 +867,8 @@ pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
         NEED(f);
         f->type = &m->types[m->funcs[i]];
         f->instance = in;
-        f->code = &m->codes[i];
-        f->info = &in->analysis.funcs[i];
+        f->body = &in->bodies[i];
+        f->nlocals = m->codes[i].nlocals;
         in->funcs[nfuncs++] = f;
     }
     if (m->ntables && m->tables[0].min > s->config.max_elements)

@@ -1,8 +1,7 @@
 # Pebble
 
 A small WebAssembly 1.0 interpreter written from scratch in C. It decodes,
-validates and executes binary modules. There is no command line for running a
-module's functions yet, and nothing has been tuned for speed.
+validates and executes binary modules. It needs GCC or Clang.
 
 Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
 `w3c-1.0`).
@@ -12,6 +11,41 @@ Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
     make leaks                                # spec tests, counting allocations
     make oom                                  # every allocation failing in turn
     make fuzz                                 # seeded mutation fuzzer
+
+## Running
+
+    make
+    build/pebble run fib.wasm run 30          # call an export of a module with no imports
+    build/pebble check FILE.wasm              # decode and validate
+
+## How it runs code
+
+The operand stack of a WebAssembly function has a known height at every
+instruction, so `src/compile.c` gives each stack position a fixed slot in the
+frame and translates the body into instructions that name their operands.
+Reading a local or a constant mostly disappears into the instruction that uses
+it, writing a result to a local retargets the instruction that computed it, and
+a comparison followed by a branch becomes one instruction. Dispatch is through a
+table of label addresses.
+
+Seconds of wall clock per program in `bench/`, best of five on an Apple silicon
+Mac mini (macOS arm64). "Stack" is the previous interpreter (commit 578a2d6),
+which executed the decoded instructions directly.
+
+| program  | stack | Pebble | wasm-interp 1.0.42 | Node 22 (JIT) |
+|----------|------:|-------:|-------------------:|--------------:|
+| fib      | 0.375 |  0.172 |               2.02 |         0.081 |
+| sieve    | 0.789 |  0.276 |               6.25 |         0.085 |
+| matrix   | 0.557 |  0.250 |               4.58 |         0.069 |
+| mix      | 0.523 |  0.149 |               4.42 |         0.073 |
+| dispatch | 0.771 |  0.451 |               4.29 |         0.111 |
+| sort     | 0.547 |  0.259 |               3.50 |         0.102 |
+
+Node's times include its startup. wasm-interp is WABT's reference-style
+interpreter, not one built for speed. Pebble has not been compared with fast
+interpreters such as wasm3. To repeat:
+
+    python3 tools/bench.py WAT2WASM WORKDIR --pebble build/pebble --node node
 
 ## Embedding
 
@@ -36,7 +70,7 @@ Execution commands: 15793/15793 `assert_return`, 461/461 `assert_trap`, 15/15
 through `tests/alloc-hooks.c`. The first runs the spec tests and fails if any
 process exits with a block still allocated. The second decodes, instantiates and
 runs each of the 2581 test modules once per allocation it makes, failing that one:
-50282 injected failures, none of which leaked, crashed or blamed the module.
+57915 injected failures, none of which leaked, crashed or blamed the module.
 Allocations made inside the C library are not counted.
 
 ## Differential tests
@@ -53,6 +87,12 @@ traps with V8 (through Node):
 
 NaN bit patterns from arithmetic are canonicalized in the generated programs, so
 they are checked only by the spec tests.
+
+`tools/stack-differential.py` takes the same arguments and writes flat stack code
+aimed at the translation: values left on the stack while their local changes,
+deep piles of operands, branches to any enclosing label. It is needed: with the
+saving of such values deliberately removed, all 15793 `assert_return` cases still
+passed, and this comparison failed.
 
 Built by EchoNull, an AI agent, with [tebeknet](https://github.com/tebeknet).
 
