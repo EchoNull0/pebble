@@ -1,8 +1,9 @@
-/* Mutation fuzzer for the decoder, meant to run under sanitizers. Apple's clang
+/* Mutation fuzzer for the decoder and validator, meant to run under sanitizers. Apple's clang
  * ships without libFuzzer, so this is a plain seeded loop over a corpus.
  * usage: mutate ITERATIONS SEED FILE... */
 #include "../src/file.h"
 #include "../src/module.h"
+#include "../src/validate.h"
 
 #include <string.h>
 
@@ -53,7 +54,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < nfiles; i++)
         if (!(data[i] = read_file(argv[i + 3], &sizes[i]))) return 2;
 
-    long accepted = 0;
+    long decoded = 0, valid = 0;
     for (long it = 0; it < iterations; it++) {
         uint32_t f = rnd((uint32_t)nfiles);
         size_t cap = sizes[f] + 16;
@@ -67,13 +68,15 @@ int main(int argc, char **argv) {
         pb_module m;
         pb_error e;
         if (pb_decode(exact, n, &m, &e) == 0) {
-            accepted++;
+            decoded++;
+            pb_invalid why;
+            valid += pb_validate(&m, &why) == 0;
             pb_module_free(&m);
         }
         free(exact);
         free(work);
     }
-    printf("%ld mutants, %ld accepted, %ld rejected\n", iterations, accepted, iterations - accepted);
+    printf("%ld mutants, %ld decoded, %ld valid\n", iterations, decoded, valid);
     for (int i = 0; i < nfiles; i++) free(data[i]);
     free(data);
     free(sizes);

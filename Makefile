@@ -7,8 +7,8 @@ TESTSUITE ?= $(BUILD)/cache/testsuite-json
 ITERATIONS ?= 200000
 SEED ?= 1
 
-LIB = src/decode.c
-HDR = src/module.h src/file.h
+LIB = src/decode.c src/validate.c
+HDR = src/module.h src/validate.h src/file.h
 
 all: $(BUILD)/pebble
 
@@ -25,7 +25,7 @@ $(BUILD)/mutate: tests/mutate.c $(LIB) $(HDR)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/mutate.c $(LIB)
 
 test: $(BUILD)/pebble-san
-	python3 tools/run-decode-tests.py $(BUILD)/pebble-san $(TESTSUITE)
+	python3 tools/run-spec-tests.py $(BUILD)/pebble-san $(TESTSUITE)
 
 fuzz: $(BUILD)/mutate
 	$(BUILD)/mutate $(ITERATIONS) $(SEED) $(TESTSUITE)/*.wasm

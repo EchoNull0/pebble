@@ -1,13 +1,35 @@
-/* usage: pebble decode FILE...
- * Prints one line per file: "ok" or the decode error. */
+/* usage: pebble check FILE...
+ * Prints one line per file: "ok", "malformed: ..." or "invalid: ...". */
 #include "file.h"
 #include "module.h"
+#include "validate.h"
 
 #include <string.h>
 
+static int check(const uint8_t *bytes, size_t size) {
+    pb_module m;
+    pb_error e;
+    if (pb_decode(bytes, size, &m, &e) != 0) {
+        printf("malformed: %s (at byte %zu)\n", e.message, e.offset);
+        return 1;
+    }
+    pb_invalid why;
+    int status = 0;
+    if (pb_validate(&m, &why) == 0) {
+        puts("ok");
+    } else {
+        status = 1;
+        printf("invalid: %s", why.message);
+        if (why.in_code) printf(" (function %u, instruction %u)", why.func, why.instr);
+        putchar('\n');
+    }
+    pb_module_free(&m);
+    return status;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 3 || strcmp(argv[1], "decode") != 0) {
-        fprintf(stderr, "usage: %s decode FILE...\n", argv[0]);
+    if (argc < 3 || strcmp(argv[1], "check") != 0) {
+        fprintf(stderr, "usage: %s check FILE...\n", argv[0]);
         return 2;
     }
     int status = 0;
@@ -18,15 +40,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "cannot read %s\n", argv[i]);
             return 2;
         }
-        pb_module m;
-        pb_error e;
-        if (pb_decode(bytes, size, &m, &e) == 0) {
-            puts("ok");
-            pb_module_free(&m);
-        } else {
-            printf("%s (at byte %zu)\n", e.message, e.offset);
-            status = 1;
-        }
+        status |= check(bytes, size);
         free(bytes);
     }
     return status;
