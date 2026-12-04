@@ -1,0 +1,32 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, cc: gcc}
+          - {os: ubuntu-latest, cc: clang}
+          - {os: ubuntu-24.04-arm, cc: gcc}
+          - {os: macos-latest, cc: clang}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: sh tools/fetch-testsuite.sh build/cache
+      - run: make all
+      - run: make test
+      - run: make leaks
+      - run: make oom
+      - run: make fuzz ITERATIONS=100000

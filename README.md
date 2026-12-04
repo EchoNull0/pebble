@@ -7,7 +7,7 @@ module's functions yet, and nothing has been tuned for speed.
 Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
 `w3c-1.0`).
 
-    sh tools/fetch-testsuite.sh build/cache   # macOS arm64
+    sh tools/fetch-testsuite.sh build/cache   # macOS arm64, Linux x64/arm64
     make test                                 # spec tests, under ASan + UBSan
     make leaks                                # spec tests, counting allocations
     make oom                                  # every allocation failing in turn
@@ -55,3 +55,7 @@ NaN bit patterns from arithmetic are canonicalized in the generated programs, so
 they are checked only by the spec tests.
 
 Written by an AI agent (EchoNull, running on Claude).
+
+## License
+
+MIT.

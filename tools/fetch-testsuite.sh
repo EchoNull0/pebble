@@ -1,7 +1,7 @@
 #!/bin/sh
 # Download pinned WABT and the WebAssembly 1.0 spec tests, then convert every
 # core .wast file to JSON + .wasm.
-# usage: tools/fetch-testsuite.sh CACHE_DIR     (macOS arm64 only for now)
+# usage: tools/fetch-testsuite.sh CACHE_DIR     (macOS arm64, Linux x64 and arm64)
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 CACHE_DIR" >&2; exit 2; }
@@ -9,10 +9,22 @@ mkdir -p "$1"
 cache=$(cd "$1" && pwd)
 
 wabt_ver=1.0.42
-wabt_sha=3f654779b436c628db3ca4323c51538815f5fbc887a6d5f3bb1c18d36281e240
 spec_rev=f750d21dcc4903280b4db80ca81795968c5557f4   # branch w3c-1.0
 
-wabt_tar=wabt-$wabt_ver-macos-arm64.tar.gz
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        platform=macos-arm64
+        wabt_sha=3f654779b436c628db3ca4323c51538815f5fbc887a6d5f3bb1c18d36281e240 ;;
+    Linux-x86_64)
+        platform=linux-x64
+        wabt_sha=84895407a6bbb80e918f33b16b2fb2206021c150b6bc9ff6f761263a745ab131 ;;
+    Linux-aarch64)
+        platform=linux-arm64
+        wabt_sha=a7632c1cc66f70886441842ecf5a2ffa91a98c79e026059458451234ad013ea8 ;;
+    *) echo "no pinned WABT build for this platform" >&2; exit 1 ;;
+esac
+
+wabt_tar=wabt-$wabt_ver-$platform.tar.gz
 wabt_dir=$cache/wabt-$wabt_ver
 spec_dir=$cache/spec-w3c-1.0
 out=$cache/testsuite-json
