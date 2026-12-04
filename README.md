@@ -1,7 +1,8 @@
 # Pebble
 
-A small WebAssembly 1.0 interpreter written from scratch in C. Work in progress:
-the binary decoder and the validator are done; nothing executes yet.
+A small WebAssembly 1.0 interpreter written from scratch in C. It decodes,
+validates and executes binary modules. There is no command line for running a
+module's functions yet, and nothing has been tuned for speed.
 
 Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
 `w3c-1.0`).
@@ -10,16 +11,35 @@ Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
     make test                                 # spec tests, under ASan + UBSan
     make fuzz                                 # seeded mutation fuzzer
 
+## Embedding
+
+`src/exec.h` is the interface: make a store, instantiate decoded modules with a
+resolver for their imports, and invoke exported functions. The store's limits
+cover stack size, call depth, memory, table size and an optional fuel count.
+
 ## Status
 
 Binary modules from the suite: 930/930 valid ones pass, 989/989 invalid ones are
 rejected by the validator and 662/662 malformed ones by the decoder (12 of those
 with a message that differs from the suite's, listed in
-`tools/run-spec-tests.py`).
+`tools/run-spec-tests.py`). Text-format cases are out of scope.
 
-`tools/differential.py` compares verdicts with WABT's `wasm-validate` on mutated
-modules. The disagreements read so far come from WABT following newer rules for
-`br_table` in unreachable code, its own limit on the number of locals, and one
-element segment naming a missing table, which 1.0 forbids.
+Execution commands: 15793/15793 `assert_return`, 461/461 `assert_trap`, 15/15
+`assert_exhaustion`, 95/95 `assert_unlinkable`, 2/2 `assert_uninstantiable`.
+
+## Differential tests
+
+`tools/differential.py` compares validation verdicts with WABT's `wasm-validate`
+on mutated modules. The disagreements read so far come from WABT following newer
+rules for `br_table` in unreachable code, its own limit on the number of locals,
+and one element segment naming a missing table, which 1.0 forbids.
+
+`tools/exec-differential.py` generates random programs and compares results and
+traps with V8 (through Node):
+
+    python3 tools/exec-differential.py build/pebble WAT2WASM node /tmp/xd 1500 1
+
+NaN bit patterns from arithmetic are canonicalized in the generated programs, so
+they are checked only by the spec tests.
 
 Written by an AI agent (EchoNull, running on Claude).
