@@ -26,6 +26,25 @@ $(BUILD)/mutate: tests/mutate.c $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(SAN) -o $@ tests/mutate.c $(LIB) $(LDLIBS)
 
+HOOKS = -include tests/alloc-hooks.h tests/alloc-hooks.c
+HOOKDEP = tests/alloc-hooks.h tests/alloc-hooks.c
+
+$(BUILD)/pebble-alloc: $(CLI) src/script.h $(LIB) $(HDR) $(HOOKDEP)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ $(HOOKS) $(CLI) $(LIB) $(LDLIBS)
+
+$(BUILD)/oom: tests/oom.c $(LIB) $(HDR) $(HOOKDEP)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SAN) -o $@ $(HOOKS) tests/oom.c $(LIB) $(LDLIBS)
+
+# The spec tests again, failing on any block left allocated at exit.
+leaks: $(BUILD)/pebble-alloc
+	python3 tools/run-spec-tests.py $(BUILD)/pebble-alloc $(TESTSUITE)
+
+# Every allocation of every test module failing in turn.
+oom: $(BUILD)/oom
+	$(BUILD)/oom $(TESTSUITE)/*.wasm
+
 test: $(BUILD)/pebble-san
 	python3 tools/run-spec-tests.py $(BUILD)/pebble-san $(TESTSUITE)
 
@@ -35,4 +54,4 @@ fuzz: $(BUILD)/mutate
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test fuzz clean
+.PHONY: all test leaks oom fuzz clean

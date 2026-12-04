@@ -132,8 +132,9 @@ static void load(session *s, const char *name, const char *path) {
     l->next = s->modules;
     s->modules = l;
     pb_error e;
-    if (pb_decode(l->bytes, size, &l->module, &e) != 0) {
-        fprintf(s->out, "malformed: %s\n", e.message);
+    int decoded = pb_decode(l->bytes, size, &l->module, &e);
+    if (decoded != 0) {
+        fprintf(s->out, "%s: %s\n", decoded == PB_NO_MEMORY ? "error" : "malformed", e.message);
         return;
     }
     pb_instance *instance;
@@ -142,6 +143,7 @@ static void load(session *s, const char *name, const char *path) {
     case PB_INVALID: fprintf(s->out, "invalid: %s\n", message); return;
     case PB_UNLINKABLE: fprintf(s->out, "unlinkable: %s\n", message); return;
     case PB_TRAP: fprintf(s->out, "trap: %s\n", message); return;
+    case PB_EXHAUSTED: fprintf(s->out, "error: %s\n", message); return;
     case PB_OK: break;
     }
     if (s->nentries == MAX_NAMES) {

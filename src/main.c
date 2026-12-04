@@ -12,14 +12,23 @@
 static int check(const uint8_t *bytes, size_t size) {
     pb_module m;
     pb_error e;
-    if (pb_decode(bytes, size, &m, &e) != 0) {
+    int decoded = pb_decode(bytes, size, &m, &e);
+    if (decoded == PB_NO_MEMORY) {
+        puts("error: out of memory");
+        return 2;
+    }
+    if (decoded != 0) {
         printf("malformed: %s (at byte %zu)\n", e.message, e.offset);
         return 1;
     }
     pb_invalid why;
     int status = 0;
-    if (pb_validate(&m, &why) == 0) {
+    int checked = pb_validate(&m, &why);
+    if (checked == 0) {
         puts("ok");
+    } else if (checked == PB_NO_MEMORY) {
+        status = 2;
+        puts("error: out of memory");
     } else {
         status = 1;
         printf("invalid: %s", why.message);

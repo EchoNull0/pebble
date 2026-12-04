@@ -26,6 +26,7 @@ typedef struct {
     pb_error *err;
     scratch s;
     jmp_buf fail;
+    int no_memory;
 } decoder;
 
 static _Noreturn void fail(decoder *d, const char *message) {
@@ -34,11 +35,16 @@ static _Noreturn void fail(decoder *d, const char *message) {
     longjmp(d->fail, 1);
 }
 
+static _Noreturn void exhausted(decoder *d) {
+    d->no_memory = 1;
+    fail(d, "out of memory");
+}
+
 static void *alloc(decoder *d, size_t count, size_t size) {
     if (count == 0) return NULL;
-    if (count > (SIZE_MAX - sizeof(pb_chunk)) / size) fail(d, "out of memory");
+    if (count > (SIZE_MAX - sizeof(pb_chunk)) / size) exhausted(d);
     pb_chunk *c = calloc(1, sizeof(pb_chunk) + count * size);
-    if (!c) fail(d, "out of memory");
+    if (!c) exhausted(d);
     c->next = d->m->chunks;
     d->m->chunks = c;
     return c->data;
@@ -162,9 +168,9 @@ static pb_globaltype globaltype(decoder *d) {
 /* Grows a scratch array so that it holds at least one more element. */
 static void *grow(decoder *d, void *array, uint32_t *cap, size_t size) {
     uint32_t next = *cap ? *cap * 2 : 64;
-    if (next <= *cap) fail(d, "out of memory");
+    if (next <= *cap) exhausted(d);
     void *r = realloc(array, (size_t)next * size);
-    if (!r) fail(d, "out of memory");
+    if (!r) exhausted(d);
     *cap = next;
     return r;
 }
@@ -446,7 +452,7 @@ static void module(decoder *d) {
 /* Kept apart from pb_decode so that no local changes between setjmp and
  * longjmp. */
 static int run(decoder *d) {
-    if (setjmp(d->fail)) return -1;
+    if (setjmp(d->fail)) return d->no_memory ? PB_NO_MEMORY : -1;
     module(d);
     return 0;
 }

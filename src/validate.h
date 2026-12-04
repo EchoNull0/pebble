@@ -34,7 +34,7 @@ typedef struct {
     uint32_t nfuncs;
 } pb_analysis;
 
-/* Returns 0 when the module is valid. */
+/* Returns 0 when the module is valid, -1 when it is not or PB_NO_MEMORY. */
 int pb_validate(const pb_module *m, pb_invalid *why);
 
 /* Like pb_validate, and also fills out when the module is valid. On failure

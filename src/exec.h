@@ -46,7 +46,9 @@ typedef struct {
 
 extern const pb_config pb_default_config;
 
-typedef enum { PB_OK, PB_INVALID, PB_UNLINKABLE, PB_TRAP } pb_status;
+/* PB_EXHAUSTED: out of memory, or the module asks for more than the store's
+ * limits allow. */
+typedef enum { PB_OK, PB_INVALID, PB_UNLINKABLE, PB_TRAP, PB_EXHAUSTED } pb_status;
 
 pb_store *pb_store_new(const pb_config *config); /* NULL: defaults, or out of memory */
 void pb_store_free(pb_store *s);

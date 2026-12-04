@@ -726,14 +726,15 @@ pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
     } while (0)
 #define NEED(p) \
     do { \
-        if (!(p)) FAIL(PB_UNLINKABLE, "out of memory"); \
+        if (!(p)) FAIL(PB_EXHAUSTED, "out of memory"); \
     } while (0)
 
     pb_instance *in = own(s, sizeof *in, release_instance);
     NEED(in);
     in->m = m;
     pb_invalid why;
-    if (pb_analyze(m, &why, &in->analysis) != 0) FAIL(PB_INVALID, why.message);
+    int checked = pb_analyze(m, &why, &in->analysis);
+    if (checked != 0) FAIL(checked == PB_NO_MEMORY ? PB_EXHAUSTED : PB_INVALID, why.message);
 
     /* Each count is bounded by the input size, so the sums cannot wrap. */
     in->funcs = own_array(s, (size_t)m->nimports + m->nfuncs, sizeof *in->funcs);
@@ -766,6 +767,10 @@ pb_status pb_instantiate(pb_store *s, const pb_module *m, pb_resolver resolve,
         f->info = &in->analysis.funcs[i];
         in->funcs[nfuncs++] = f;
     }
+    if (m->ntables && m->tables[0].min > s->config.max_elements)
+        FAIL(PB_EXHAUSTED, "table larger than the store allows");
+    if (m->nmemories && m->memories[0].min > s->config.max_pages)
+        FAIL(PB_EXHAUSTED, "memory larger than the store allows");
     if (m->ntables) NEED(in->table = pb_table_new(s, m->tables[0]));
     if (m->nmemories) NEED(in->memory = pb_memory_new(s, m->memories[0]));
     for (uint32_t i = 0; i < m->nglobals; i++) {

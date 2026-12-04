@@ -9,12 +9,15 @@ Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
 
     sh tools/fetch-testsuite.sh build/cache   # macOS arm64
     make test                                 # spec tests, under ASan + UBSan
+    make leaks                                # spec tests, counting allocations
+    make oom                                  # every allocation failing in turn
     make fuzz                                 # seeded mutation fuzzer
 
 ## Embedding
 
 `src/exec.h` is the interface: make a store, instantiate decoded modules with a
-resolver for their imports, and invoke exported functions. The store's limits
+resolver for their imports, and invoke exported functions. Running out of memory
+is reported separately from a bad module (`PB_NO_MEMORY`, `PB_EXHAUSTED`). The store's limits
 cover stack size, call depth, memory, table size and an optional fuel count.
 
 ## Status
@@ -26,6 +29,15 @@ with a message that differs from the suite's, listed in
 
 Execution commands: 15793/15793 `assert_return`, 461/461 `assert_trap`, 15/15
 `assert_exhaustion`, 95/95 `assert_unlinkable`, 2/2 `assert_uninstantiable`.
+
+## Memory
+
+`make leaks` and `make oom` build the library with its allocations redirected
+through `tests/alloc-hooks.c`. The first runs the spec tests and fails if any
+process exits with a block still allocated. The second decodes, instantiates and
+runs each of the 2581 test modules once per allocation it makes, failing that one:
+50282 injected failures, none of which leaked, crashed or blamed the module.
+Allocations made inside the C library are not counted.
 
 ## Differential tests
 

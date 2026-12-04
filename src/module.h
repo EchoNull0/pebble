@@ -127,8 +127,13 @@ typedef struct {
     size_t offset;
 } pb_error;
 
-/* Returns 0 on success. The input buffer must outlive the module.
- * On failure the module is left empty and does not need freeing. */
+/* Returned by the decoder and the validator when an allocation fails, which says
+ * nothing about the module. */
+#define PB_NO_MEMORY (-2)
+
+/* Returns 0 on success, -1 for a malformed module or PB_NO_MEMORY. The input
+ * buffer must outlive the module. On failure the module is left empty and does
+ * not need freeing. */
 int pb_decode(const uint8_t *bytes, size_t size, pb_module *out, pb_error *err);
 void pb_module_free(pb_module *m);
 

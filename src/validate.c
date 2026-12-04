@@ -49,6 +49,7 @@ typedef struct {
     const pb_code *code;
     pb_funcinfo *info;
     uint32_t at; /* index of the instruction being checked */
+    int no_memory;
 } checker;
 
 static _Noreturn void fail(checker *c, const char *message) {
@@ -56,17 +57,22 @@ static _Noreturn void fail(checker *c, const char *message) {
     longjmp(c->fail, 1);
 }
 
+static _Noreturn void exhausted(checker *c) {
+    c->no_memory = 1;
+    fail(c, "out of memory");
+}
+
 static void *array(checker *c, size_t count, size_t size) {
     void *p = calloc(count ? count : 1, size);
-    if (!p) fail(c, "out of memory");
+    if (!p) exhausted(c);
     return p;
 }
 
 static void *grow(checker *c, void *old, uint32_t *cap, size_t size) {
     uint32_t next = *cap ? *cap * 2 : 64;
-    if (next <= *cap) fail(c, "out of memory");
+    if (next <= *cap) exhausted(c);
     void *p = realloc(old, (size_t)next * size);
-    if (!p) fail(c, "out of memory");
+    if (!p) exhausted(c);
     *cap = next;
     return p;
 }
@@ -510,7 +516,7 @@ static void module(checker *c) {
 }
 
 static int run(checker *c) {
-    if (setjmp(c->fail)) return -1;
+    if (setjmp(c->fail)) return c->no_memory ? PB_NO_MEMORY : -1;
     module(c);
     return 0;
 }
