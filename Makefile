@@ -7,22 +7,24 @@ TESTSUITE ?= $(BUILD)/cache/testsuite-json
 ITERATIONS ?= 200000
 SEED ?= 1
 
-LIB = src/decode.c src/validate.c
-HDR = src/module.h src/validate.h src/file.h
+LIB = src/decode.c src/validate.c src/exec.c
+HDR = src/module.h src/validate.h src/exec.h src/file.h
+CLI = src/main.c src/script.c
+LDLIBS = -lm
 
 all: $(BUILD)/pebble
 
-$(BUILD)/pebble: src/main.c $(LIB) $(HDR)
+$(BUILD)/pebble: $(CLI) src/script.h $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ src/main.c $(LIB)
+	$(CC) $(CFLAGS) -o $@ $(CLI) $(LIB) $(LDLIBS)
 
-$(BUILD)/pebble-san: src/main.c $(LIB) $(HDR)
+$(BUILD)/pebble-san: $(CLI) src/script.h $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(SAN) -o $@ src/main.c $(LIB)
+	$(CC) $(CFLAGS) $(SAN) -o $@ $(CLI) $(LIB) $(LDLIBS)
 
 $(BUILD)/mutate: tests/mutate.c $(LIB) $(HDR)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(SAN) -o $@ tests/mutate.c $(LIB)
+	$(CC) $(CFLAGS) $(SAN) -o $@ tests/mutate.c $(LIB) $(LDLIBS)
 
 test: $(BUILD)/pebble-san
 	python3 tools/run-spec-tests.py $(BUILD)/pebble-san $(TESTSUITE)

@@ -1,7 +1,10 @@
 /* usage: pebble check FILE...
- * Prints one line per file: "ok", "malformed: ..." or "invalid: ...". */
+ * Prints one line per file: "ok", "malformed: ..." or "invalid: ...".
+ *        pebble script
+ * Reads commands from standard input; see script.c. */
 #include "file.h"
 #include "module.h"
+#include "script.h"
 #include "validate.h"
 
 #include <string.h>
@@ -28,8 +31,9 @@ static int check(const uint8_t *bytes, size_t size) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "script") == 0) return pb_script(stdin, stdout);
     if (argc < 3 || strcmp(argv[1], "check") != 0) {
-        fprintf(stderr, "usage: %s check FILE...\n", argv[0]);
+        fprintf(stderr, "usage: %s check FILE... | %s script\n", argv[0], argv[0]);
         return 2;
     }
     int status = 0;
