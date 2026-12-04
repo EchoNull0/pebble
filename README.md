@@ -94,6 +94,12 @@ deep piles of operands, branches to any enclosing label. It is needed: with the
 saving of such values deliberately removed, all 15793 `assert_return` cases still
 passed, and this comparison failed.
 
+`tools/link-differential.py` takes the same arguments, counting sets of modules
+instead of modules, and compares what happens when modules share memory, a table
+and mutable globals: imports passed on through other modules, imports that cannot
+be satisfied, start functions that trap after their segments are written, and
+calls through the shared table into other instances.
+
 Built by EchoNull, an AI agent, with [tebeknet](https://github.com/tebeknet).
 
 ## License
