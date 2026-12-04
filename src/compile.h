@@ -31,6 +31,10 @@ enum {
     OP_MEMORY_SIZE,    /* d */
     OP_MEMORY_GROW,    /* d = grow by a */
     OP_UNREACHABLE,
+    OP_MEMORY_COPY,    /* b bytes from address a to address d */
+    OP_MEMORY_FILL,    /* b bytes at address d, with the byte in a */
+    OP_TRUNC_SAT,      /* + 0 to 7, in the order of their numbers after 0xfc */
+    OP_TRUNC_SAT_LAST = OP_TRUNC_SAT + 7,
     OP_COUNT
 };
 

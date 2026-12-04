@@ -154,7 +154,10 @@ static void numeric(checker *c, uint8_t op) {
     else if (op <= 0x98) binary(c, f, f);
     else if (op <= 0x9f) unary(c, d, d);
     else if (op <= 0xa6) binary(c, d, d);
-    else {
+    else if (op >= 0xc0) { /* sign extension */
+        uint8_t t = op <= 0xc1 ? i : l;
+        unary(c, t, t);
+    } else {
         /* Conversions, 0xa7 to 0xbf, as {operand, result}. */
         const uint8_t t[][2] = {
             {l, i}, {f, i}, {f, i}, {d, i}, {d, i}, {i, l}, {i, l}, {f, l}, {f, l},
@@ -184,6 +187,15 @@ static void memory_access(checker *c, const pb_instr *in) {
         pop(c, PB_I32);
     } else {
         unary(c, PB_I32, e[1]);
+    }
+}
+
+static void prefixed(checker *c, uint32_t number) {
+    if (number < 8) { /* saturating truncations: f32 and f64 to i32, then to i64 */
+        unary(c, number & 2 ? PB_F64 : PB_F32, number < 4 ? PB_I32 : PB_I64);
+    } else { /* memory.copy and memory.fill */
+        if (c->nmemories == 0) fail(c, "unknown memory");
+        for (int k = 0; k < 3; k++) pop(c, PB_I32);
     }
 }
 
@@ -305,6 +317,7 @@ static void instruction(checker *c, const pb_instr *in) {
     case 0x42: push(c, PB_I64); break;
     case 0x43: push(c, PB_F32); break;
     case 0x44: push(c, PB_F64); break;
+    case PB_PREFIX: prefixed(c, in->u.index); break;
     default: /* the decoder admits no other opcodes */
         if (in->op <= 0x3e) memory_access(c, in);
         else numeric(c, in->op);

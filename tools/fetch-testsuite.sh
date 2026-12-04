@@ -1,6 +1,7 @@
 #!/bin/sh
 # Download pinned WABT and the WebAssembly 1.0 spec tests, then convert every
-# core .wast file to JSON + .wasm.
+# core .wast file to JSON + .wasm. Also converts, into testsuite2-json, the 2.0
+# test files that cover the later additions Pebble has.
 # usage: tools/fetch-testsuite.sh CACHE_DIR     (macOS arm64, Linux x64 and arm64)
 set -eu
 
@@ -10,6 +11,8 @@ cache=$(cd "$1" && pwd)
 
 wabt_ver=1.0.42
 spec_rev=f750d21dcc4903280b4db80ca81795968c5557f4   # branch w3c-1.0
+spec2_rev=fffc6e12fa454e475455a7b58d3b5dc343980c10  # branch wg-2.0
+spec2_tests="i32 i64 conversions memory_copy memory_fill"
 
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
@@ -62,3 +65,16 @@ for f in "$spec_dir/spec-$spec_rev"/test/core/*.wast; do
     count=$((count + 1))
 done
 echo "converted $count .wast files into $out"
+
+if [ ! -f "$cache/dl/spec-$spec2_rev.tar.gz" ]; then
+    curl -sSfL -o "$cache/dl/spec-$spec2_rev.tar.gz" \
+        "https://github.com/WebAssembly/spec/archive/$spec2_rev.tar.gz"
+fi
+spec2_dir=$cache/spec-wg-2.0
+out2=$cache/testsuite2-json
+mkdir -p "$spec2_dir" "$out2"
+tar -xzf "$cache/dl/spec-$spec2_rev.tar.gz" -C "$spec2_dir"
+for name in $spec2_tests; do
+    "$wast2json" "$spec2_dir/spec-$spec2_rev/test/core/$name.wast" -o "$out2/$name.json"
+done
+echo "converted 2.0 tests ($spec2_tests) into $out2"

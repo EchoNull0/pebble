@@ -4,6 +4,7 @@ SAN = -fsanitize=address,undefined -fno-sanitize-recover=all
 BUILD ?= build
 # Directory made by tools/fetch-testsuite.sh
 TESTSUITE ?= $(BUILD)/cache/testsuite-json
+TESTSUITE2 ?= $(TESTSUITE)/../testsuite2-json
 ITERATIONS ?= 200000
 SEED ?= 1
 
@@ -40,16 +41,18 @@ $(BUILD)/oom: tests/oom.c $(LIB) $(HDR) $(HOOKDEP)
 # The spec tests again, failing on any block left allocated at exit.
 leaks: $(BUILD)/pebble-alloc
 	python3 tools/run-spec-tests.py $(BUILD)/pebble-alloc $(TESTSUITE)
+	python3 tools/run-spec-tests.py $(BUILD)/pebble-alloc $(TESTSUITE2)
 
 # Every allocation of every test module failing in turn.
 oom: $(BUILD)/oom
-	$(BUILD)/oom $(TESTSUITE)/*.wasm
+	$(BUILD)/oom $(TESTSUITE)/*.wasm $(TESTSUITE2)/*.wasm
 
 test: $(BUILD)/pebble-san
 	python3 tools/run-spec-tests.py $(BUILD)/pebble-san $(TESTSUITE)
+	python3 tools/run-spec-tests.py $(BUILD)/pebble-san $(TESTSUITE2)
 
 fuzz: $(BUILD)/mutate
-	$(BUILD)/mutate $(ITERATIONS) $(SEED) $(TESTSUITE)/*.wasm
+	$(BUILD)/mutate $(ITERATIONS) $(SEED) $(TESTSUITE)/*.wasm $(TESTSUITE2)/*.wasm
 
 clean:
 	rm -rf $(BUILD)

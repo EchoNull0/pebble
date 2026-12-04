@@ -130,7 +130,7 @@ static void binary(compiler *c, uint8_t op) {
     }
 }
 
-static void unary(compiler *c, uint8_t op) {
+static void unary(compiler *c, uint32_t op) {
     uint32_t a = use(c, c->height - 1);
     result(c, 1, op, a, 0);
 }
@@ -148,7 +148,7 @@ static void numeric(compiler *c, uint8_t op) {
     else if (op <= 0xa6) binary(c, op);
     /* i32 slots already have a zero upper half, and reinterpretation keeps the
      * bits, so these change nothing. */
-    else if (op != 0xad && op < 0xbc) unary(c, op);
+    else if ((op != 0xad && op < 0xbc) || op >= 0xc0) unary(c, op);
 }
 
 static void set_local(compiler *c, uint32_t local) {
@@ -388,6 +388,17 @@ static int instruction(compiler *c, const pb_module *m, const pb_functype *const
     case 0x42: push(c, IS_CONST, in->u.i64); c->producer = NONE; break;
     case 0x43: push(c, IS_CONST, in->u.f32); c->producer = NONE; break;
     case 0x44: push(c, IS_CONST, in->u.f64); c->producer = NONE; break;
+    case PB_PREFIX:
+        if (in->u.index < 8) {
+            unary(c, OP_TRUNC_SAT + in->u.index);
+        } else {
+            uint32_t n = use(c, c->height - 1);
+            uint32_t from = use(c, c->height - 2);
+            uint32_t to = use(c, c->height - 3);
+            drop(c, 3);
+            emit(c, in->u.index == PB_MEMORY_COPY ? OP_MEMORY_COPY : OP_MEMORY_FILL, to, from, n);
+        }
+        break;
     default:
         if (in->op <= 0x35) { /* loads */
             uint32_t a = use(c, c->height - 1);

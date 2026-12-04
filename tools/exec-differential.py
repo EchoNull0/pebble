@@ -41,6 +41,11 @@ UNARY = {
         ("f64.convert_i32_s", I), ("f64.convert_i32_u", I),
         ("f64.convert_i64_s", L), ("f64.convert_i64_u", L)],
 }
+# Additions after 1.0. Saturating truncation is defined for every operand.
+UNARY[I] += [("i32.extend8_s", I), ("i32.extend16_s", I)]
+UNARY[L] += [("i64.extend8_s", L), ("i64.extend16_s", L), ("i64.extend32_s", L)]
+for t in (I, L):
+    UNARY[t] += [(f"{t}.trunc_sat_{f}_{s}", f) for f in (F, D) for s in "su"]
 # Operators whose NaN results have unspecified bits.
 NAN_UNARY = {
     F: [("f32.ceil", F), ("f32.floor", F), ("f32.trunc", F), ("f32.nearest", F),
@@ -229,7 +234,19 @@ class Function:
             return "(nop)"
         d = depth + 1
         t = r.choice(TYPES)
-        k = r.randrange(9)
+        k = r.randrange(10)
+        if k == 9:
+            n = f"(i32.and {self.expr(I, d)} (i32.const {r.choice((0, 7, 63))}))"
+            if r.random() < 0.01:  # may run past the end
+                n = self.expr(I, d)
+            if r.random() < 0.5:
+                return f"(memory.fill {self.address(d)} {self.expr(I, d)} {n})"
+            to = self.address(d)
+            near = r.random() < 0.5  # overlapping ranges
+            source = f"(i32.and {self.expr(I, d)} (i32.const {255 if near else 65471}))"
+            if near:
+                to = f"(i32.and {to} (i32.const 255))"
+            return f"(memory.copy {to} {source} {n})"
         if k == 0:
             return f"(local.set {self.local(t)} {self.expr(t, d)})"
         if k == 1:

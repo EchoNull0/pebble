@@ -1,4 +1,5 @@
-/* Decoded form of a WebAssembly 1.0 binary module. */
+/* Decoded form of a binary module: WebAssembly 1.0, plus the later additions
+ * that C compilers emit by default. */
 #ifndef PEBBLE_MODULE_H
 #define PEBBLE_MODULE_H
 
@@ -6,6 +7,10 @@
 #include <stdint.h>
 
 enum { PB_I32 = 0x7f, PB_I64 = 0x7e, PB_F32 = 0x7d, PB_F64 = 0x7c, PB_VOID = 0x40 };
+/* Instructions behind the 0xfc prefix keep it as their op and put the number
+ * that follows in u.index: 0 to 7 are the saturating truncations. */
+enum { PB_PREFIX = 0xfc, PB_MEMORY_COPY = 10, PB_MEMORY_FILL = 11 };
+
 enum { PB_EXT_FUNC, PB_EXT_TABLE, PB_EXT_MEMORY, PB_EXT_GLOBAL };
 
 typedef struct {

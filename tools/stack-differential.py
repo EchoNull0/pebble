@@ -143,7 +143,7 @@ class Function:
                     self.emit(f"local.tee {self.local(t)}")
             elif k < 66 and above:
                 t = stack[-1]
-                op = r.choice(("eqz", "clz", "popcnt", "other"))
+                op = r.choice(("eqz", "clz", "popcnt", "other", "extend8_s", "extend16_s"))
                 if op == "other":
                     self.emit("i64.extend_i32_s" if t == I else "i32.wrap_i64")
                     stack[-1] = L if t == I else I
@@ -160,9 +160,17 @@ class Function:
                 stack.pop()
             elif k < 73:
                 t = r.choice((I, L))
-                if r.random() < 0.5:
+                if r.random() < 0.4:
                     self.value(t)
                     self.emit(f"global.set {0 if t == I else 1}")
+                elif r.random() < 0.3:  # three operands, from wherever they are
+                    for position, mask in enumerate((1023, 1023, 15)):  # the second may be an address
+                        if position == 0 and above and stack[-1] == I and r.random() < 0.5:
+                            stack.pop()
+                        else:
+                            self.value(I)
+                        self.emit(f"i32.const {mask} i32.and")
+                    self.emit(r.choice(("memory.copy", "memory.fill")))
                 else:
                     self.value(I)
                     self.emit("i32.const 1020 i32.and")

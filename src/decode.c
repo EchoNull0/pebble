@@ -232,7 +232,9 @@ static pb_expr expression(decoder *d) {
         }
         case 0x11: /* call_indirect */
             in.u.index = u32(d);
-            zero_flag(d);
+            /* A reserved zero in 1.0, since read as a table index, which
+             * LLVM writes five bytes long. Only table 0 exists here. */
+            if (u32(d) != 0) fail(d, "zero flag expected");
             break;
         case 0x3f: case 0x40: /* memory.size, memory.grow */
             zero_flag(d);
@@ -242,6 +244,18 @@ static pb_expr expression(decoder *d) {
         case 0x43: in.u.f32 = (uint32_t)little_endian(d, 4); break;
         case 0x44: in.u.f64 = little_endian(d, 8); break;
         case 0x00: case 0x01: case 0x0f: case 0x1a: case 0x1b:
+        case 0xc0: case 0xc1: case 0xc2: case 0xc3: case 0xc4: /* sign extension */
+            break;
+        case PB_PREFIX:
+            in.u.index = u32(d);
+            if (in.u.index == PB_MEMORY_COPY) {
+                zero_flag(d);
+                zero_flag(d);
+            } else if (in.u.index == PB_MEMORY_FILL) {
+                zero_flag(d);
+            } else if (in.u.index > 7) {
+                fail(d, "illegal opcode");
+            }
             break;
         default:
             if (in.op >= 0x28 && in.op <= 0x3e) {

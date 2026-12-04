@@ -1,10 +1,11 @@
 # Pebble
 
-A small WebAssembly 1.0 interpreter written from scratch in C. It decodes,
-validates and executes binary modules. It needs GCC or Clang.
+A small WebAssembly interpreter written from scratch in C. It decodes, validates
+and executes binary modules: WebAssembly 1.0, plus what clang now emits from C by
+default. It needs GCC or Clang.
 
-Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
-`w3c-1.0`).
+Correctness is judged by the official spec tests (`WebAssembly/spec`, branches
+`w3c-1.0` and, for the later additions, `wg-2.0`).
 
     sh tools/fetch-testsuite.sh build/cache   # macOS arm64, Linux x64/arm64
     make test                                 # spec tests, under ASan + UBSan
@@ -17,6 +18,26 @@ Correctness is judged by the official spec tests (`WebAssembly/spec`, branch
     make
     build/pebble run fib.wasm run 30          # call an export of a module with no imports
     build/pebble check FILE.wasm              # decode and validate
+
+## Beyond 1.0
+
+- sign extension operators
+- saturating float to integer conversions
+- `memory.copy` and `memory.fill`
+- the table index of `call_indirect` as a LEB128 number, which must be 0
+
+Not implemented: the rest of bulk memory (passive segments, `memory.init`,
+`data.drop`, the table operations), multiple results, reference types and SIMD.
+Clang enables multiple results and reference types by default too, but its C
+output in the test programs needs neither. Instantiation keeps the 1.0 rule:
+every segment is bounds checked before any is written.
+
+    sh tools/fetch-wasi-sdk.sh build/cache
+    python3 tools/c-differential.py build/pebble build/cache/wasi-sdk-34 node /tmp/cd
+
+compiles the programs in `tests/c` at five optimization levels and compares the
+results with V8. They import nothing; programs that use standard input and output
+need WASI, which Pebble does not have yet.
 
 ## How it runs code
 
@@ -64,13 +85,18 @@ with a message that differs from the suite's, listed in
 Execution commands: 15793/15793 `assert_return`, 461/461 `assert_trap`, 15/15
 `assert_exhaustion`, 95/95 `assert_unlinkable`, 2/2 `assert_uninstantiable`.
 
+Of the 2.0 test files `i32`, `i64`, `conversions`, `memory_copy` and
+`memory_fill`: 47/47 valid modules, 265/265 invalid ones, 5598/5598
+`assert_return` and 111/111 `assert_trap`. Four 1.0 cases that require an overlong
+zero after `call_indirect` to be rejected are still rejected, with another message.
+
 ## Memory
 
 `make leaks` and `make oom` build the library with its allocations redirected
 through `tests/alloc-hooks.c`. The first runs the spec tests and fails if any
 process exits with a block still allocated. The second decodes, instantiates and
-runs each of the 2581 test modules once per allocation it makes, failing that one:
-57915 injected failures, none of which leaked, crashed or blamed the module.
+runs each of the 2893 test modules once per allocation it makes, failing that one:
+63893 injected failures, none of which leaked, crashed or blamed the module.
 Allocations made inside the C library are not counted.
 
 ## Differential tests

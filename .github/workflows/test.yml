@@ -30,6 +30,10 @@ jobs:
       - run: >-
           python3 tools/stack-differential.py build/pebble-san
           build/cache/wabt-1.0.42/wabt-1.0.42/bin/wat2wasm node build/stack-differential 500 1
+      - run: sh tools/fetch-wasi-sdk.sh build/cache
+      - run: >-
+          python3 tools/c-differential.py build/pebble-san build/cache/wasi-sdk-34
+          node build/c-differential
       - run: make leaks
       - run: make oom
       - run: make fuzz ITERATIONS=100000

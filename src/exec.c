@@ -344,6 +344,11 @@ static const char *execute(pb_store *s, pb_func *f) {
         [OP_GLOBAL_GET] = &&global_get, [OP_GLOBAL_SET] = &&global_set,
         [OP_MEMORY_SIZE] = &&memory_size, [OP_MEMORY_GROW] = &&memory_grow,
         [OP_UNREACHABLE] = &&unreachable,
+        [OP_MEMORY_COPY] = &&memory_copy, [OP_MEMORY_FILL] = &&memory_fill,
+        [OP_TRUNC_SAT + 0] = &&sat_0, [OP_TRUNC_SAT + 1] = &&sat_1, [OP_TRUNC_SAT + 2] = &&sat_2,
+        [OP_TRUNC_SAT + 3] = &&sat_3, [OP_TRUNC_SAT + 4] = &&sat_4, [OP_TRUNC_SAT + 5] = &&sat_5,
+        [OP_TRUNC_SAT + 6] = &&sat_6, [OP_TRUNC_SAT + 7] = &&sat_7,
+        [0xc0] = &&op_c0, [0xc1] = &&op_c1, [0xc2] = &&op_c2, [0xc3] = &&op_c3, [0xc4] = &&op_c4,
     };
 
     uint64_t *const stack = s->stack;
@@ -508,6 +513,21 @@ memory_size:
 memory_grow:
     fp[in->d] = grow_memory(s, inst->memory, I32(fp[in->a]));
     NEXT;
+
+/* Both ranges are checked before the first byte is written. */
+memory_copy: {
+        uint64_t to = I32(fp[in->d]), from = I32(fp[in->a]), n = I32(fp[in->b]);
+        uint64_t size = (uint64_t)inst->memory->pages * PAGE_SIZE;
+        if (to + n > size || from + n > size) TRAP("out of bounds memory access");
+        if (n) memmove(inst->memory->data + to, inst->memory->data + from, (size_t)n);
+        NEXT;
+    }
+memory_fill: {
+        uint64_t to = I32(fp[in->d]), n = I32(fp[in->b]);
+        if (to + n > (uint64_t)inst->memory->pages * PAGE_SIZE) TRAP("out of bounds memory access");
+        if (n) memset(inst->memory->data + to, (uint8_t)fp[in->a], (size_t)n);
+        NEXT;
+    }
 
 /* The effective address is a 33 bit sum, so it cannot wrap. */
 #define ADDRESS(width) \
@@ -732,6 +752,38 @@ memory_grow:
     op_b9: UNARY(from_f64((double)S64(a)))
     op_ba: UNARY(from_f64((double)a))
     op_bb: UNARY(from_f64((double)as_f32(a)))
+
+    op_c0: UNARY((uint32_t)(int32_t)(int8_t)a)
+    op_c1: UNARY((uint32_t)(int32_t)(int16_t)a)
+    op_c2: UNARY((uint64_t)(int64_t)(int8_t)a)
+    op_c3: UNARY((uint64_t)(int64_t)(int16_t)a)
+    op_c4: UNARY((uint64_t)(int64_t)(int32_t)a)
+
+/* A NaN gives zero, and what lies outside the target type gives its nearest end. */
+#define SATURATE(read, low, below, high, above, convert) \
+    { \
+        double x = (double)read(fp[in->a]); \
+        fp[in->d] = isnan(x) ? 0 : (below) ? (low) : (above) ? (high) : (convert); \
+        NEXT; \
+    }
+#define SATURATE_S32(read) \
+    SATURATE(read, 0x80000000u, x <= -2147483648.0, 0x7fffffffu, x >= 2147483648.0, \
+             (uint32_t)(int32_t)x)
+#define SATURATE_U32(read) \
+    SATURATE(read, 0, x <= 0.0, UINT32_MAX, x >= 4294967296.0, (uint32_t)x)
+#define SATURATE_S64(read) \
+    SATURATE(read, (uint64_t)1 << 63, x <= -9223372036854775808.0, (uint64_t)INT64_MAX, \
+             x >= 9223372036854775808.0, (uint64_t)(int64_t)x)
+#define SATURATE_U64(read) \
+    SATURATE(read, 0, x <= 0.0, UINT64_MAX, x >= 18446744073709551616.0, (uint64_t)x)
+    sat_0: SATURATE_S32(as_f32)
+    sat_1: SATURATE_U32(as_f32)
+    sat_2: SATURATE_S32(as_f64)
+    sat_3: SATURATE_U32(as_f64)
+    sat_4: SATURATE_S64(as_f32)
+    sat_5: SATURATE_U64(as_f32)
+    sat_6: SATURATE_S64(as_f64)
+    sat_7: SATURATE_U64(as_f64)
 }
 
 pb_status pb_invoke(pb_store *s, pb_func *f, const uint64_t *args, uint64_t *results,

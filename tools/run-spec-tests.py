@@ -37,6 +37,12 @@ OTHER_WORDING = {
     ("custom.json", 69): EOS,
     ("custom.json", 77): EOS,
     ("custom.json", 85): OOB,
+    # Overlong zeros after call_indirect, which 1.0 forbids and LLVM writes.
+    # These modules are still rejected, their bodies being a byte short.
+    ("binary.json", 69): EOS,
+    ("binary.json", 88): EOS,
+    ("binary.json", 106): EOS,
+    ("binary.json", 124): EOS,
 }
 
 
@@ -147,7 +153,8 @@ def main():
                     total["other wording"] += 1
                     good = True
             elif group == "invalid":
-                want = "invalid: " + c["text"]
+                # The 2.0 tests name the memory index, which is always 0 here.
+                want = "invalid: " + c["text"].replace("unknown memory 0", "unknown memory")
                 good = run.returncode == 1 and (out == want or out.startswith(want + " ("))
             else:
                 good = run.returncode == 0 and out == "ok"

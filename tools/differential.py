@@ -15,9 +15,10 @@ import subprocess
 import sys
 import tempfile
 
+# Bulk memory stays on for memory.copy and memory.fill, so WABT also accepts the
+# rest of it, which Pebble rejects.
 FLAGS = ["--disable-" + f for f in (
-    "saturating-float-to-int", "sign-extension", "simd", "multi-value",
-    "bulk-memory", "reference-types", "exceptions", "tail-call", "memory64",
+    "simd", "multi-value", "reference-types", "exceptions", "tail-call", "memory64",
     "multi-memory", "extended-const")]
 BYTES = [0x00, 0x01, 0x02, 0x04, 0x0b, 0x0e, 0x1a, 0x1b, 0x20, 0x40, 0x41,
          0x42, 0x6a, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0xff]
